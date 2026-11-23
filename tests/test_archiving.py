@@ -357,6 +357,78 @@ class ArchivingTests(unittest.TestCase):
         self.assertIn("我 撤回了一条消息", text)
         self.assertNotIn("对方占位 撤回了一条消息", text)
 
+    def test_recall_notice_parses_revokemsg_xml_without_leaking_markup(self) -> None:
+        from wechat_diary_core.chat_flow import render_chat_flow
+
+        def system(second: int, content: str) -> dict:
+            return {
+                "createTime": 1778865100 + second,
+                "formattedTime": f"2026-05-16 09:11:{40 + second:02d}",
+                "type": "系统消息",
+                "content": content,
+                "isSend": 0,
+                "senderUsername": "private-counterpart-placeholder",
+                "senderDisplayName": "对方占位",
+            }
+
+        messages = [
+            system(0, '<?xml version="1.0"?><sysmsg type="revokemsg"><revokemsg>'
+                      "<content>你撤回了一条消息</content><revoketime>1778865100</revoketime>"
+                      "</revokemsg></sysmsg>"),
+            system(1, '<sysmsg type="revokemsg"><revokemsg><content>"前缀-合成成员" 撤回了一条消息</content>'
+                      "</revokemsg></sysmsg>"),
+            system(2, '<sysmsg type="revokemsg"><revokemsg><newmsgid>101</newmsgid>'
+                      "<replacemsg><![CDATA[\"合成同学\" 撤回了一条消息]]></replacemsg></revokemsg></sysmsg>"),
+            system(3, '<sysmsg type="revokemsg"><revokemsg><revoketime>1</revoketime></revokemsg></sysmsg>'),
+            system(4, '<sysmsg type="revokemsg"><revokemsg><content>你撤回了'),
+        ]
+
+        lines = render_chat_flow(messages).splitlines()[1:]
+
+        self.assertEqual(
+            lines,
+            ["我 撤回了一条消息", "合成成员 撤回了一条消息", "合成同学 撤回了一条消息",
+             "撤回了一条消息", "撤回了一条消息"],
+        )
+        self.assertNotIn("<", "\n".join(lines))
+        self.assertNotIn("对方占位", "\n".join(lines))
+
+    def test_non_recall_system_text_and_other_sysmsg_keep_existing_rendering(self) -> None:
+        from wechat_diary_core.chat_flow import render_chat_flow
+
+        messages = [
+            {
+                "createTime": 1778865200,
+                "formattedTime": "2026-05-16 09:13:20",
+                "type": "系统消息",
+                "content": "对方尝试撤回此消息",
+                "isSend": 0,
+                "senderDisplayName": "对方占位",
+            },
+            {
+                "createTime": 1778865201,
+                "formattedTime": "2026-05-16 09:13:21",
+                "type": "系统消息",
+                "content": '<sysmsg type="pat"><pat><template>合成</template></pat></sysmsg>',
+                "isSend": 0,
+                "senderDisplayName": "对方占位",
+            },
+            {
+                "createTime": 1778865202,
+                "formattedTime": "2026-05-16 09:13:22",
+                "type": "文本消息",
+                "content": '<sysmsg type="revokemsg"><revokemsg><content>你撤回了一条消息</content></revokemsg></sysmsg>',
+                "isSend": 0,
+                "senderDisplayName": "对方占位",
+            },
+        ]
+
+        text = render_chat_flow(messages)
+
+        self.assertIn("对方占位：对方尝试撤回此消息", text)
+        self.assertIn('对方占位：<sysmsg type="pat">', text)
+        self.assertNotIn("我 撤回了一条消息", text)
+
     def test_text_message_matching_recall_pattern_renders_as_ordinary_message(self) -> None:
         from wechat_diary_core.chat_flow import render_chat_flow
 

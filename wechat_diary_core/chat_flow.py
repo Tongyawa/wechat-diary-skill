@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 import html
 import re
+import xml.etree.ElementTree as ET
 
 from .media_store import is_media_reference
 from .emoji import render_emoji
@@ -22,6 +23,8 @@ RECALL_NOTICE_RE = re.compile(
     r'^(?P<subject>(?:(?:["“][^"”]+["”])|(?:你|我)|(?:[^\s：:]{1,80}))?)\s*撤回了一条消息\d*$'
 )
 RECALL_NOTICE_TYPES = frozenset({"系统消息", "其他消息"})
+RECALL_XML_MAX_CHARS = 8192
+XML_DECLARATION_RE = re.compile(r"^\s*<\?xml[^>]*\?>\s*")
 
 
 def render_chat_flow(messages: list[Message]) -> str:
@@ -255,9 +258,14 @@ def _parse_recall_event(message: Message) -> str | None:
     if str(message.get("type") or "") not in RECALL_NOTICE_TYPES:
         return None
 
-    match = RECALL_NOTICE_RE.match(str(message.get("content") or "").strip())
+    content = str(message.get("content") or "").strip()
+    xml_notice = revoke_notice_text(content)
+    if xml_notice is not None:
+        content = xml_notice
+    match = RECALL_NOTICE_RE.match(content)
     if not match:
-        return None
+        # A structured revokemsg is a recall even when its notice text is missing or unusual.
+        return "" if xml_notice is not None else None
 
     subject = match.group("subject").strip()
     if subject in {"你", "我"}:
@@ -265,6 +273,35 @@ def _parse_recall_event(message: Message) -> str | None:
     if len(subject) >= 2 and subject[0] in {'"', '“'} and subject[-1] in {'"', '”'}:
         subject = subject[1:-1].strip()
     return simplify_display_name(subject) if subject else ""
+
+
+def revoke_notice_text(content: str) -> str | None:
+    """Return the notice text of a WeChat ``revokemsg`` system XML, or ``None`` if it is not one.
+
+    WeFlow passes some recall notices through as the raw ``<sysmsg type="revokemsg">`` envelope
+    (notice in ``<content>``; some clients use ``<replacemsg>``). A damaged envelope that still
+    names ``revokemsg`` yields ``""`` so it renders as a neutral notice instead of leaking XML.
+    """
+    text = str(content or "").strip()
+    if not text.startswith("<") or "revokemsg" not in text or len(text) > RECALL_XML_MAX_CHARS:
+        return None
+    try:
+        root = ET.fromstring(XML_DECLARATION_RE.sub("", text, count=1))
+    except ET.ParseError:
+        return ""
+    if root.tag == "sysmsg" and root.get("type") == "revokemsg":
+        node = root.find("revokemsg")
+    elif root.tag == "revokemsg":
+        node = root
+    else:
+        return None
+    if node is None:
+        return ""
+    for field in ("content", "replacemsg"):
+        value = (node.findtext(field) or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def _extract_ocr_text(value: str) -> str:
