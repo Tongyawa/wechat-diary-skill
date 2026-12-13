@@ -26,7 +26,7 @@ class RetentionInvariants(unittest.TestCase):
         self.root = Path(temp.name)
         self.config_path = self.root / 'config.toml'
         self.config_path.write_text('[paths]\nraw="live"\nprocessed="processed"\narchived="archived"\ninsights="insights"\n'
-            '[daily_export]\ntarget_usernames=["wxid_target_t"]\n', encoding='utf-8')
+            '[daily_export]\ntarget_usernames=["wxid_target_t"]\n[preprocessing.moments]\nlayout="daily"\n', encoding='utf-8')
         self.cfg = load_config(self.config_path)
         self.stdout = io.StringIO()
         context = redirect_stdout(self.stdout)

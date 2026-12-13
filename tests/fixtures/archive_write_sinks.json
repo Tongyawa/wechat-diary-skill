@@ -217,7 +217,13 @@
     "annotate_moment_vision.getter:replace": 1
   },
   "wechat_diary_core/preprocessing/moments.py": {
+    "_archive_per_post:copy2": 2,
+    "_archive_per_post:mkdir": 2,
+    "_archive_per_post:rmtree": 1,
+    "_archive_per_post:write_text": 1,
     "_compact_text:replace": 2,
+    "_export_rank:replace": 1,
+    "_render_post_body:replace": 3,
     "_with_localized_media:copy2": 1,
     "_with_localized_media:mkdir": 1,
     "archive_moments_for:mkdir": 1,

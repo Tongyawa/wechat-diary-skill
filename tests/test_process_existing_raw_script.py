@@ -109,7 +109,7 @@ class ProcessExistingRawScriptTests(unittest.TestCase):
             self.assertIn(("chats", ("Target",), raw.resolve(), "_sidecar/chats", "preserve_paths", True), calls)
             self.assertIn(("moments", ("Target",), raw.resolve(), "_sidecar/moments", True), calls)
             self.assertTrue((root / "processed" / "_sidecar" / "chats" / "2026-06-09.md").exists())
-            self.assertTrue((root / "processed" / "_sidecar" / "moments" / "2026-06-09.md").exists())
+            self.assertFalse((root / "processed" / "_sidecar" / "moments" / "2026-06-09.md").exists())
 
     def test_infer_single_day_from_raw_folder_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

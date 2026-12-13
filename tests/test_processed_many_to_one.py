@@ -33,6 +33,7 @@ class ManyToOneRetentionTests(unittest.TestCase):
         text += 'self_moments_usernames=' + ('["wxid_synthetic_self"]' if own else '[]') + '\n'
         text += 'target_usernames=' + ('["wxid_target_t"]' if target else '[]') + '\n'
         text += 'target_processed_subroot=' + json.dumps(subroot) + '\n'
+        text += '[preprocessing.moments]\nlayout="daily"\n'
         path.write_text(text, encoding='utf-8')
         return load_config(path)
 

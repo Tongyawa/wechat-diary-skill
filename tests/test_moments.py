@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wechat_diary_core.config import load_config
+from wechat_diary_core.config import load_config as _load_config
+from dataclasses import replace
 from wechat_diary_core.preprocessing.moments import (
     archive_moments_for,
     discover_moments_exports,
@@ -14,6 +15,12 @@ from wechat_diary_core.preprocessing.moments import (
 )
 from wechat_diary_core.preprocessing.vision_transport import VisionResponse
 from test_vision_contract import response
+
+
+def load_config(path):
+    """These legacy flow assertions intentionally exercise the daily fallback."""
+    cfg = _load_config(path)
+    return replace(cfg, preprocessing=replace(cfg.preprocessing, moments=replace(cfg.preprocessing.moments, layout="daily")))
 
 
 def _moments_payload(posts: list[dict], usernames: list[str] | None = None) -> dict:

@@ -179,6 +179,8 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --out <raw输出�
 
 动态来自本地 SNS 库缓存；已有动态的媒体可能通过 CDN 下载。未缓存的更早动态无法经 WeFlow HTTP API 主动补拉。可先在 PC 微信中打开本人朋友圈并向下浏览，再用原命令重跑；是否补齐应核对按年数量和最早时间。
 
+朋友圈处理层默认按条分夹：`朋友圈_自己/<yyyy>/<yyyymmdd-HHMMSS>_<摘要>/index.md`，同夹放 `01.jpg`、`02.mp4` 等媒体；目标 sidecar 的 `moments/` 同构。正文、评论、点赞与媒体可在一个夹里查看。可设 `[preprocessing.moments].layout = "daily"` 回退旧的每日 Markdown 加 `media/`。原始 JSON 与 `_media` CAS 不变，历史处理层不自动迁移；详细格式与新旧共存的读法见 [朋友圈格式](references/processed-format.md#4-朋友圈自己与目标-sidecar)。
+
 ### 把历史导出并入长期归档
 
 手上有旧的导出快照（换机备份、以前手工导出的目录）时，可以直接摄取进归档库：
@@ -224,6 +226,8 @@ insights 根从 `-Workspace` 指向的 `config.toml` 的 `[paths].insights` 解�
 日常轮转发现报告 JSON 或条目结构损坏时，将原字节改名封存为 `raw-fold-report.corrupt-<时间戳>.json`，打印警告并建立新账本；报告读写或 Markdown 渲染异常只警告，不中止本次 processed 合并与安全清源。被终检保留的 raw 不再参与聊天、朋友圈或 sidecar 渲染；就绪输入在 live 正常生成最新内容。合并会跳过保留聊天对应的会话日 Markdown；它还会跳过被保留输入触及、且归档已有同路径的 sidecar／朋友圈日文件，保持归档旧版原字节。归档没有同路径的多对一日文件可以并入，报告列出相关保留源与贡献的不确定性。跳过文件留在 live，下次渲染由正常清目录删除。
 
 三个渲染器处理 live raw 中的现存输入，不读取保留账本，也没有输入排除集。轮转的 processed 合并只看本次保留集：受触及的会话日文件跳过；受触及的多对一日文件在归档已有同路径时跳过，否则并入并报告。跳过的文件留在 live，下一次渲染正常清掉。处理已有 raw、manual 后端与批量 `--processed-root` 均按原有整树合并行为运行，不读取保留账本、不按保留状态跳过。批量仍先完成所有碰撞预检，任何拒绝发生在首次写入之前。
+
+按条布局的朋友圈以整条动态的夹为保护单位：被保留输入触及的动态，归档已有同路径夹时，其 `index.md` 和媒体全部跳过；归档没有该夹时整夹并入并报告。规划和渲染共用去重与命名逻辑，轮转前保存本批动态供规划使用，避免 raw 已搬走后丢失撞名信息。
 
 报告的「processed 影响」分别列出被跳过的会话文件、多对一文件，以及无同路径而并入的文件。归档 processed 是历史快照；这些报告行不参与后续并入判定，不承诺跨轮内容单调增加，也不触发自动重生。需要与归档 raw 同步时手工按日重生；按日全集工具就绪前，**不要用 `process_existing_raw` 单目录补 sidecar／朋友圈日文件，它会以单会话覆盖整日**。接口边界见 [入口与参数详表](references/entrypoints.md)。
 

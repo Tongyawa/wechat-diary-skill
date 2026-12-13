@@ -181,7 +181,8 @@ def process_existing_raw(
                     clear_first=True,
                 ),
             )
-            _ensure_day_file_if_needed(cfg.paths.processed / SELF_MOMENTS_SUBROOT, resolved_day, self_moment_files)
+            if cfg.preprocessing.moments.layout == "daily":
+                _ensure_day_file_if_needed(cfg.paths.processed / SELF_MOMENTS_SUBROOT, resolved_day, self_moment_files)
 
         target_usernames = list(cfg.daily_export.target_usernames)
         subroot = _normalize_subroot(cfg.daily_export.target_processed_subroot)
@@ -210,7 +211,8 @@ def process_existing_raw(
                     clear_first=True,
                 ),
             )
-            _ensure_day_file_if_needed(cfg.paths.processed / subroot / "moments", resolved_day, sidecar_moment_files)
+            if cfg.preprocessing.moments.layout == "daily":
+                _ensure_day_file_if_needed(cfg.paths.processed / subroot / "moments", resolved_day, sidecar_moment_files)
 
     return ExistingRawProcessResult(
         raw_root=source,

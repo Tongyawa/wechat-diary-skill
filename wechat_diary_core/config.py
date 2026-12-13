@@ -68,6 +68,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "worker_request_timeout_sec": 120,
     },
     "preprocessing": {
+        "moments": {"layout": "per_post"},
         "skip_emoji_dir": True,
         "voice_fail_log_only": True,
         "time_compress_interval_sec": 120,
@@ -269,6 +270,11 @@ class ImageVisionConfig:
 
 
 @dataclass(frozen=True)
+class MomentsConfig:
+    layout: str = "per_post"
+
+
+@dataclass(frozen=True)
 class PreprocessingConfig:
     skip_emoji_dir: bool
     voice_fail_log_only: bool
@@ -279,6 +285,7 @@ class PreprocessingConfig:
     image_vision: ImageVisionConfig
     group_context_window: GroupContextWindowConfig
     image_label: ImageLabelConfig = field(default_factory=ImageLabelConfig)
+    moments: MomentsConfig = field(default_factory=MomentsConfig)
 
 
 @dataclass(frozen=True)
@@ -439,6 +446,9 @@ def _build_config(raw: dict[str, Any], base_dir: Path, *, source: dict[str, Any]
     asr = raw["asr"]
     preprocessing = raw["preprocessing"]
     image_vision = preprocessing["image_vision"]
+    moments_layout = str(preprocessing["moments"]["layout"]).strip().lower()
+    if moments_layout not in {"per_post", "daily"}:
+        raise ValueError("preprocessing.moments.layout must be per_post or daily")
     group_window = preprocessing["group_context_window"]
     template = automation["template_fallback"]
     geometry = automation["window_geometry"]
@@ -599,6 +609,7 @@ def _build_config(raw: dict[str, Any], base_dir: Path, *, source: dict[str, Any]
             worker_request_timeout_sec=worker_request_timeout_sec,
         ),
         preprocessing=PreprocessingConfig(
+            moments=MomentsConfig(layout=moments_layout),
             skip_emoji_dir=bool(preprocessing["skip_emoji_dir"]),
             voice_fail_log_only=bool(preprocessing["voice_fail_log_only"]),
             time_compress_interval_sec=int(preprocessing["time_compress_interval_sec"]),

@@ -22,7 +22,7 @@
    - 内容格式：极简聊天流，每条消息 `发送者：内容`，「我」= 用户本人。
    - **占位符（引用 / 媒体 / 表情 / 文件 / 链接等）的含义与处理方式，读 [processed-format.md](processed-format.md)**——那是唯一事实源，本文不复述（复述必然过时）。
 
-   `朋友圈_自己/{yesterday}.md` 是例外输入：它不是聊天流，而是自己的朋友圈流，格式见 [processed-format.md](processed-format.md) §4。历史产物中旧式 `WeFlow-raw-exports/...` 绝对语义路径若已失效，按归档库 `WeFlow-archived-exports/raw/` 下的对应路径找。
+   自己朋友圈是例外输入：另用 Glob 列出 `WeFlow-processed-exports/朋友圈_自己/<昨日年份>/<昨日yyyymmdd>-*/index.md` 并逐条读取；兼读旧布局 `朋友圈_自己/{yesterday}.md`，新旧共存时优先按动态 ID 去重；旧文件无 ID 则按时间、作者与正文核实重叠，不重复采纳。没有朋友圈文件表示当天没有动态。它不是聊天流，格式与相对媒体读法见 [processed-format.md](processed-format.md) §4。历史产物中旧式 `WeFlow-raw-exports/...` 绝对语义路径若已失效，按归档库 `WeFlow-archived-exports/raw/` 下的对应路径找。
 
 4. **标记收集箱**：session 名包含 `self_wxids` 中任一值、或 session 名含「文件传输助手」的，标记为收集箱。收集箱里用户发给自己的消息通常是笔记、备忘、灵感碎片。
 
@@ -34,7 +34,7 @@
 
 长期归档无需 skill 动作：次日 daily export 开跑时会把当前 processed 整树合并进 `WeFlow-archived-exports/processed/`（同路径新覆盖旧），raw 同理进 `archived/raw/<会话>/`。
 
-如果 processed 目录下没有任何昨日的 md 文件（排除下划线前缀目录后），写一段「昨日无聊天记录」并跳过后续。
+如果 processed 目录下没有任何昨日的聊天或自己朋友圈 Markdown（排除下划线前缀目录后），写一段「昨日无聊天记录」并跳过后续。
 ```
 
 ### 每日 title 与当日关键词（四份产出共用）

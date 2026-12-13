@@ -11,7 +11,8 @@ import stat
 
 from .archiving import (chat_render_targets, chat_sidecar_targets, SELF_MOMENTS_SUBROOT,
                         normalize_target_subroot)
-from .preprocessing.moments import MomentsExport, moments_render_targets
+from .preprocessing.moments import (MomentsExport, moments_render_targets, per_post_entries,
+                                    discover_moments_exports, load_moments_export)
 from .processed_reporting import (report_raw_result, read_report_text, update_processed_report,
                                   open_report_if_changed)
 from .preprocessing import ProcessedChatExport
@@ -81,6 +82,13 @@ def rotate_export_workspace(
 
     # mode == "archive"
     moved: dict[str, Path] = {}
+    # Capture the renderer's batch before raw publication moves ready inputs
+    # and isolates held inputs. Collision groups must see both kinds.
+    moments_batch = None
+    if _moments_layout(cfg) == "per_post" and "raw" in populated:
+        moments_batch = [MomentsExport(p, data['posts'], data.get('filters') or {}, str(data.get('exportTime') or ''))
+                         for p, data in _retained_exports(discover_moments_exports(cfg.paths.raw))
+                         if isinstance(data.get('posts'), list)]
     retained_inputs: list[Path] = []
     previous_report = read_report_text(cfg.paths.archived)
     report_requests = []
@@ -93,7 +101,7 @@ def rotate_export_workspace(
     if "processed" in populated:
         destination = cfg.paths.archived / "processed"
         merge_processed_into_archive(populated['processed'], destination, retained_sources=retained_inputs,
-                                     config=cfg, report_opener=defer_report)
+                                     config=cfg, report_opener=defer_report, moments_batch=moments_batch)
         moved["processed"] = destination
 
     if report_requests:
@@ -171,18 +179,45 @@ def retained_chat_targets(retained_sources) -> set[Path]:
     return targets
 
 
-def retained_multi_targets(retained_sources, config) -> dict[Path, set[Path]]:
+def _moments_layout(config):
+    # Legacy adapters can provide only paths/daily_export. Their already
+    # rendered daily files retain the old planner behavior.
+    return getattr(getattr(getattr(config, 'preprocessing', None), 'moments', None), 'layout', 'daily')
+
+
+def retained_multi_targets(retained_sources, config, *, moments_batch=None) -> dict[Path, set[Path]]:
     """Use the exact recipient/subroot parameters of the daily renderers."""
     targets = {}
     if config is None:
         return targets
     daily = config.daily_export
     subroot = normalize_target_subroot(daily.target_processed_subroot)
-    for source, data in _retained_exports(retained_sources):
+    retained = list(_retained_exports(retained_sources))
+    per_post = _moments_layout(config) == 'per_post'
+    held_moments = [MomentsExport(p, d['posts'], d.get('filters') or {}, str(d.get('exportTime') or ''))
+                    for p, d in retained if isinstance(d.get('posts'), list)]
+    if per_post:
+        batch = moments_batch if moments_batch is not None else [
+            load_moments_export(p) for p in discover_moments_exports(config.paths.raw)] + held_moments
+        for names, folder in ((daily.self_moments_usernames, SELF_MOMENTS_SUBROOT),
+                              (daily.target_usernames, f'{subroot}/moments')):
+            if not names:
+                continue
+            contributors = {}
+            for export in held_moments:
+                for _, post, _ in per_post_entries([export], names, folder):
+                    contributors.setdefault((post.get('username'), post.get('id')), set()).add(export.source_path)
+            for relative, post, _ in per_post_entries(batch, names, folder):
+                sources = contributors.get((post.get('username'), post.get('id')))
+                if sources:
+                    targets[relative] = sources
+    for source, data in retained:
         outputs = []
         if isinstance(data.get('session'), dict) and isinstance(data.get('messages'), list):
             export = ProcessedChatExport(source, source.parent.name, data)
             outputs.extend(chat_sidecar_targets(export, daily.target_usernames, f'{subroot}/chats'))
+        # Upgrade rotation may still contain previously rendered daily files.
+        # Protect those if present, even when the next render uses per_post.
         if isinstance(data.get('posts'), list):
             export = MomentsExport(source, data['posts'], data.get('filters') or {})
             if daily.self_moments_usernames:
@@ -201,19 +236,28 @@ class ProcessedMergePlan:
     introduced_multi: dict[Path, set[Path]]
 
 
-def plan_processed_merge(source, destination, *, retained_sources=(), config=None) -> ProcessedMergePlan:
+def plan_processed_merge(source, destination, *, retained_sources=(), config=None, moments_batch=None) -> ProcessedMergePlan:
     """Read-only B' decision; it never changes or replans raw ingestion."""
     source, destination = Path(source).resolve(), Path(destination).resolve()
     retained_sources = set(retained_sources)
     if retained_sources and config is None:
         raise ValueError('retained inputs require the renderer config for processed merging')
     one_to_one = retained_chat_targets(retained_sources)
-    many_to_one = retained_multi_targets(retained_sources, config)
+    many_to_one = retained_multi_targets(retained_sources, config, moments_batch=moments_batch)
+    bundles = {p.parent: sources for p, sources in many_to_one.items() if p.name == 'index.md'}
     skipped_chat, skipped_multi, introduced = set(), set(), {}
     for path in source.rglob('*'):
         if not path.is_file():
             continue
         relative = path.relative_to(source)
+        if relative.parent in bundles:
+            # A post directory is one unit. Any archived member protects the
+            # entire incoming bundle, including media absent from the archive.
+            if (destination / relative.parent).exists():
+                skipped_multi.add(relative)
+            else:
+                introduced[relative] = bundles[relative.parent]
+            continue
         if relative in one_to_one:
             skipped_chat.add(relative)
         elif relative in many_to_one:
@@ -224,10 +268,10 @@ def plan_processed_merge(source, destination, *, retained_sources=(), config=Non
     return ProcessedMergePlan(frozenset(skipped_chat), frozenset(skipped_multi), introduced)
 
 
-def merge_processed_into_archive(source, destination, *, move=True, retained_sources=(), config=None, report_opener=None) -> int:
+def merge_processed_into_archive(source, destination, *, move=True, retained_sources=(), config=None, report_opener=None, moments_batch=None) -> int:
     """Leave skipped files live and unprotected; clear_first removes them later."""
     source, destination = Path(source).resolve(), Path(destination).resolve()
-    decision = plan_processed_merge(source, destination, retained_sources=retained_sources, config=config)
+    decision = plan_processed_merge(source, destination, retained_sources=retained_sources, config=config, moments_batch=moments_batch)
     skipped = decision.skipped_chat | decision.skipped_multi
     count = 0
     introduced = {}

@@ -85,7 +85,7 @@ def annotate_vision_descriptions(messages, base_dir, settings, cache_root, image
     return list(messages)
 
 
-def annotate_moment_vision(posts, media_root, settings, cache_root, *, describer=None, label_settings=None, labeler=None):
+def annotate_moment_vision(posts, media_root, settings, cache_root, *, describer=None, label_settings=None, labeler=None, images_only=False):
     if not settings.enabled:
         return list(posts)
     selected = [post for post in posts if not session_is_skipped(post, [], settings.skip_usernames)]
@@ -93,6 +93,8 @@ def annotate_moment_vision(posts, media_root, settings, cache_root, *, describer
         for media in message.get("media") or []:
             if isinstance(media, dict):
                 ref = str(media.get("localPath") or "")
+                if images_only and (Path(ref).suffix.lower() not in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".tiff"} or media.get("type") == 2):
+                    continue
                 if ref and "/videos/" not in ref.replace("\\", "/"):
                     yield media_root / ref, media
     items = _collect(selected, getter)

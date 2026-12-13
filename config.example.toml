@@ -99,6 +99,9 @@ image_ocr_min_confidence = 0.55
 # 0 disables truncation. The raw OCR lines are still preserved on the message.
 image_ocr_max_inline_chars = 80
 
+[preprocessing.moments]
+layout = "per_post"                       # 默认一条动态一个夹；"daily" 保留旧版每日 Markdown
+
 # 图片视觉描述会把图片与脱敏后的相邻对话上传第三方；默认关闭。
 [preprocessing.image_vision]
 enabled = false
