@@ -987,6 +987,11 @@ def _map_moment_media_list(
             missing = True
 
         live_photo = item.get("livePhoto")
+        sibling_live = (
+            next((path for path in live_candidates if path.stem == f"{primary.stem}_live"), None)
+            if primary is not None
+            else None
+        )
         if isinstance(live_photo, Mapping):
             mapped_live = dict(live_photo)
             live_reference = str(
@@ -994,16 +999,7 @@ def _map_moment_media_list(
                 or mapped_live.pop("mediaLocalPath", None)
                 or ""
             )
-            live_source = _moment_media_source(media_dir, live_reference)
-            if live_source is None and primary is not None:
-                live_source = next(
-                    (
-                        path
-                        for path in live_candidates
-                        if path.stem == f"{primary.stem}_live"
-                    ),
-                    None,
-                )
+            live_source = _moment_media_source(media_dir, live_reference) or sibling_live
             if live_source is not None and media_store is not None:
                 stored_live = store_media_file(live_source, media_store, "videos")
                 mapped_live["localPath"] = root_media_reference(stored_live.relative_path)
@@ -1012,6 +1008,13 @@ def _map_moment_media_list(
             else:
                 missing = True
             mapped["livePhoto"] = mapped_live
+        elif sibling_live is not None and media_store is not None:
+            # WeFlow 5.1 /sns/export downloads `<id>_<n>_live.mp4` yet writes no
+            # livePhoto key (2026-12-13 real export); pair it by that naming.
+            stored_live = store_media_file(sibling_live, media_store, "videos")
+            mapped["livePhoto"] = {"localPath": root_media_reference(stored_live.relative_path)}
+            if stored_live.extension_conflict:
+                media_stats.extension_conflicts += 1
         mapped_items.append(mapped)
     return mapped_items, missing
 

@@ -626,6 +626,43 @@ class WeflowApiMapperTests(unittest.TestCase):
             self.assertFalse(any((raw / "_media").rglob(f"{foreign_digest}.*")))
             self.assertEqual(list(raw.glob("朋友圈导出_*T*.json")), [])
 
+    def test_sns_export_without_live_key_still_pairs_live_sibling(self) -> None:
+        # WeFlow 5.1 real shape (2026-12-13): media/<id>_<n>_live.mp4 is downloaded,
+        # but the exported JSON items carry only url/thumb/localPath, no livePhoto.
+        exported = _fixture("sns-export.json")
+        post = exported["posts"][0]
+        post["media"] = [
+            {"url": "u0", "thumb": "t0", "localPath": "media/post-placeholder-1_0.jpg"},
+            {"url": "u1", "thumb": "t1", "localPath": "media/post-placeholder-1_1.jpg"},
+        ]
+        exported["posts"] = [post]
+        export_day = datetime.fromtimestamp(post["createTime"]).date()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw"
+            staging = root / ".raw.weflow-api-moments-staging" / "run"
+            media = staging / "media"
+            media.mkdir(parents=True)
+            source = staging / "朋友圈导出_2026-12-13T09-35-26.json"
+            source.write_text(json.dumps(exported, ensure_ascii=False), encoding="utf-8")
+            (media / "post-placeholder-1_0.jpg").write_bytes(b"still-0")
+            (media / "post-placeholder-1_1.jpg").write_bytes(b"still-1")
+            (media / "post-placeholder-1_1_live.mp4").write_bytes(b"motion-1")
+
+            result = write_moments_export(
+                raw, source, usernames=["wxid_contact_placeholder"],
+                export_date=export_day, staging_dir=staging,
+            )
+            payload = json.loads(result.path.read_text(encoding="utf-8"))
+            validate_moments_json(payload)
+            items = payload["posts"][0]["media"]
+            self.assertNotIn("livePhoto", items[0])
+            live_ref = items[1]["livePhoto"]["localPath"]
+            self.assertRegex(live_ref, r"^_media/videos/[0-9a-f]{2}/[0-9a-f]{32}\.mp4$")
+            self.assertEqual((raw / live_ref).read_bytes(), b"motion-1")
+            self.assertEqual(result.published_media, 3)
+            self.assertEqual(result.missing_media_posts, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
