@@ -198,7 +198,7 @@ class SelfMomentsBulkTests(unittest.TestCase):
                 stack.enter_context(patch.object(driver.BulkExportPlan, "load", side_effect=AssertionError("chat plan read")))
                 stack.enter_context(patch.object(backend, "export_chats_range", side_effect=AssertionError("chat export called")))
                 stack.enter_context(redirect_stdout(stdout)); stack.enter_context(redirect_stderr(stderr))
-                argv = ["--self-moments", "--out", str(raw), "--config", str(cfg_path)]
+                argv = ["--self-moments", "--snapshot", "--out", str(raw), "--config", str(cfg_path)]
                 self.assertEqual(driver.main(argv), 0)
                 first = list(raw.glob("*.json")); self.assertEqual(len(first), 1)
                 revision[0] = 1
@@ -227,13 +227,15 @@ class SelfMomentsBulkTests(unittest.TestCase):
             self.assertFalse(raw.exists()); self.assertFalse(log.exists())
 
     def test_default_range_uses_2010_to_yesterday_without_plan(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp); cfg = _config(root); stdout = io.StringIO()
-            with patch.object(driver.BulkExportPlan, "load", side_effect=AssertionError("plan read")), redirect_stdout(stdout):
-                self.assertEqual(driver.main(["--self-moments", "--print-range", "--out", str(root / "raw"), "--config", str(cfg)]), 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["start"], "2010-01-01")
-            self.assertEqual(payload["end"], (date.today() - timedelta(days=1)).isoformat())
+        # Snapshot mode keeps the old range; the accumulate default ends today.
+        for flags, end in ((["--snapshot"], date.today() - timedelta(days=1)), ([], date.today())):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); cfg = _config(root); stdout = io.StringIO()
+                with patch.object(driver.BulkExportPlan, "load", side_effect=AssertionError("plan read")), redirect_stdout(stdout):
+                    self.assertEqual(driver.main(["--self-moments", *flags, "--print-range", "--out", str(root / "raw"), "--config", str(cfg)]), 0)
+                payload = json.loads(stdout.getvalue())
+                self.assertEqual(payload["start"], "2010-01-01")
+                self.assertEqual(payload["end"], end.isoformat())
 
     def test_empty_self_configuration_fails_before_backend_or_writes(self):
         with tempfile.TemporaryDirectory() as tmp:

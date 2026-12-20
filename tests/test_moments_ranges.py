@@ -357,7 +357,7 @@ class MomentsRangeTests(unittest.TestCase):
         result = self.write(old.parent, [_post(self.template, 'first', date(2022, 12, 31))])
         with patch.object(export_bulk_raw, 'WeflowApiBackend') as backend, redirect_stdout(self.output):
             backend.return_value.export_moments_range.return_value = result
-            self.assertEqual(export_bulk_raw.main(['--self-moments', '--out', str(old.parent), '--config', str(config)]), ranges.REVIEW_EXIT_CODE)
+            self.assertEqual(export_bulk_raw.main(['--self-moments', '--snapshot', '--out', str(old.parent), '--config', str(config)]), ranges.REVIEW_EXIT_CODE)
         self.assertTrue(result.path.exists())
 
 

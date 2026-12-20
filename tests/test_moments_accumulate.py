@@ -507,7 +507,8 @@ def _config(root: Path, bulk: str = "") -> Path:
 
 class CliTests(unittest.TestCase):
     def test_flag_combinations_are_rejected_with_usage_error(self):
-        for flags in (["--accumulate"], ["--self-moments", "--moments-user", AUTHOR],
+        for flags in (["--accumulate"], ["--snapshot"], ["--moments-user", AUTHOR, "--snapshot", "--accumulate"],
+                      ["--self-moments", "--moments-user", AUTHOR],
                       ["--moments-user", AUTHOR, "--session", "x"], ["--moments-user", AUTHOR, "--force"],
                       ["--moments-user", " "]):
             with self.subTest(flags=flags), redirect_stderr(io.StringIO()):
@@ -527,6 +528,19 @@ class CliTests(unittest.TestCase):
                     payload = json.loads(stdout.getvalue())
                     self.assertEqual((payload["start"], payload["end"]), ("2010-01-01", end.isoformat()))
             self.assertFalse((root / "raw").exists())
+
+    def test_snapshot_flag_keeps_range_publication_and_default_passes_accumulate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); cfg = _config(root)
+            for flags, expected in (([], True), (["--accumulate"], True), (["--snapshot"], False)):
+                with self.subTest(flags=flags), patch.object(driver, "WeflowApiBackend") as backend, \
+                        redirect_stdout(io.StringIO()):
+                    backend.return_value.export_moments_range.return_value.accumulate = None
+                    backend.return_value.export_moments_range.return_value.replacement_needs_review = False
+                    backend.return_value.export_moments_range.return_value.year_counts = ()
+                    driver.main(["--moments-user", AUTHOR, *flags, "--out", str(root / "raw"), "--config", str(cfg)])
+                    kwargs = backend.return_value.export_moments_range.call_args.kwargs
+                    self.assertIs(kwargs["accumulate"], expected)
 
     def test_real_backend_accumulates_reruns_and_reports_historical_posts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -555,7 +569,8 @@ class CliTests(unittest.TestCase):
 
             backend = WeflowApiBackend(load_config(cfg_path),
                                        client_factory=lambda *a, **kw: WeflowApiClient(*a, **kw, opener=opener))
-            argv = ["--moments-user", AUTHOR, "--moments-user", AUTHOR, "--accumulate",
+            # No mode flag: accumulate is the default for moments.
+            argv = ["--moments-user", AUTHOR, "--moments-user", AUTHOR,
                     "--out", str(raw), "--config", str(cfg_path)]
             stdout = io.StringIO()
             with ExitStack() as stack:

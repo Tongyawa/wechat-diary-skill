@@ -256,9 +256,10 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --start 2026-07-02 --end 2026-08-
 |---|---|
 | `--start` / `--end` | 必须同时给或同时省略。显式给出时配置完全不参与；与 plan 不一致默认拒绝，只有配合 `--expand-range` 才能扩大。格式 `yyyy-mm-dd` 或 `yyyymmdd`，首尾都包含 |
 | `--out` | 必填的 canonical raw 输出根；不会从 `[paths].raw` 猜落点 |
-| `--self-moments` | 独立的本人朋友圈区间模式，只读取 `[daily_export].self_moments_usernames`；不进入聊天导出，不读写聊天 plan/state/对账 |
+| `--self-moments` | 独立的本人朋友圈模式，只读取 `[daily_export].self_moments_usernames`；默认走累积模式；不进入聊天导出，不读写聊天 plan/state/对账 |
 | `--moments-user` | 可重复；指定账号（wxid）的朋友圈独立模式，规则同 `--self-moments`，二者只能选一个。重复值自动去重 |
-| `--accumulate` | 朋友圈累积模式，只能搭配 `--self-moments` 或 `--moments-user`；见下文「朋友圈累积模式」 |
+| `--snapshot` | 朋友圈改走区间快照模式（2026-12-20 之前的默认），只能搭配 `--self-moments` 或 `--moments-user`；见下文「朋友圈区间快照模式」 |
+| `--accumulate` | 朋友圈累积模式，现已是默认，写不写都一样，保留以兼容旧命令；不能和 `--snapshot` 同给 |
 | `--session` | 可重复；wxid 或唯一显示名子串。省略即全部会话 |
 | `--force` | 忽略已完成区间并重导；mapper 改进后刷新历史产物时使用 |
 | `--chunk-target` | 每个导出块的目标消息数，默认 `10000`；单日超标时该日仍独立成块 |
@@ -277,13 +278,15 @@ CLI 省略日期时，每次都读取 `[bulk_export]`：键缺省或空 `start` 
 
 退出码：`0` = 真失败为 0 且本次实际区间覆盖完整；已完成状态和「本机无记录」不算失败。`1` = 至少一个真失败、群名册坏状态守卫要求停止，或 reconciliation 的 `incompleteCoverageDays > 0`；`2` = 工作区或会话选择错误。汇总把「失败 N；本机无记录 M」分开打印。群成员名册三次请求仍失败时，当前消息块继续按同群既有 canonical 名字/contacts/wxid 退路落盘；若最近 5 个有消息群中至少 4 个名册重试耗尽，程序会先写紧凑 state、对账和汇总，再以退出码 `1` 停止，提示重启 WeFlow API 服务并用原命令续跑。平台型会话是否跳过仍服从 `[daily_export].skip_official_accounts`。若两个不同 wxid 经名称净化后会写进同一个 canonical 目录，程序会在第一条消息请求前拒绝整批，避免后写会话静默覆盖先写会话。
 
-**本人朋友圈区间模式**：加 `--self-moments` 后，上述聊天 plan 冻结、续跑与对账规则不参与。不能搭配 `--session`、`--force`、`--chunk-target`、`--replan`、`--expand-range`、`--retry-no-local-records`。显式成对日期优先；省略时直接用 `[bulk_export]`（缺省 `2010-01-01` 到昨天），不读取既有聊天 plan。控制台总会打印实际生效区间；组合 `--print-range` 仍完全离线，`planRange=null`、`expands=false`，不创建日志。
+**朋友圈模式（`--self-moments` / `--moments-user`）**：上述聊天 plan 冻结、续跑与对账规则都不参与。不能搭配 `--session`、`--force`、`--chunk-target`、`--replan`、`--expand-range`、`--retry-no-local-records`。显式成对日期优先，不读取既有聊天 plan。控制台总会打印实际生效区间；组合 `--print-range` 仍完全离线，`planRange=null`、`expands=false`，不创建日志。默认走下文的「朋友圈累积模式」；加 `--snapshot` 走「朋友圈区间快照模式」。
+
+**朋友圈区间快照模式**（`--snapshot`）：省略日期时直接用 `[bulk_export]`，缺省 `2010-01-01` 到昨天。
 
 ```powershell
-# 只导配置中的本人朋友圈，不触发默认滚动区间的聊天导出
-python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --out <raw输出根> --config <config.toml>
+# 本人朋友圈，区间快照
+python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --snapshot --out <raw输出根> --config <config.toml>
 # 冻结一个区间，补刷缓存后原样重跑
-python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --start 2010-01-01 --end 2026-10-05 --out <raw输出根> --config <config.toml>
+python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --snapshot --start 2010-01-01 --end 2026-10-05 --out <raw输出根> --config <config.toml>
 ```
 
 一轮产出一份根级 `朋友圈导出_区间_<YYYYMMDD>-<YYYYMMDD>_<digest>.json`，两个日期取最终 canonical 动态的**实际最早、最晚本地日期**，不取请求边界；即使起止同一天也不会撞日常 `朋友圈导出_<YYYYMMDD>_<digest>.json`。零动态发布 `朋友圈导出_区间_空_<digest>.json`；空结果不能覆盖含动态的旧文件。正文、点赞、评论保留现役 canonical 结构；媒体先发布到 `_media` CAS，JSON 最后发布。结尾显示动态总数、按年份计数、本地时区最早/最晚时间、媒体发布引用数（含 Live Photo，复用 CAS 也计数）、未解密/缺失媒体的动态数（一条动态多份媒体缺失只计一次）。
@@ -294,7 +297,7 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --start 2010-01-01
 
 `/sns/export` 走独立数据面 `[export_backend.weflow_api].moments_request_timeout_sec`（新键缺省即生效，默认 `3600` 秒）；探活/列表仍用 `request_timeout_sec`，消息仍用 `message_request_timeout_sec`。超时提示调整朋友圈键并原命令重跑。此模式退出码：`0` = canonical 已发布且无旧区间待审查（含空结果或缺媒体降级，缺失计数与 WARN 可见）；`1` = 配置、请求、映射或发布失败；`2` = 工作区解析或 CLI 用法错误；`3` = 新文件已发布，但有旧区间未覆盖或删除失败，需要查看报告。`0` 不证明服务端历史全齐：动态来自本地 SNS 缓存，已有动态的媒体下载可能访问 CDN；更早动态需先在 PC 微信本人朋友圈向下浏览，再原命令重跑。没有自动拉取未缓存动态的 HTTP API。
 
-**朋友圈累积模式**：加 `--accumulate`，可配 `--self-moments` 或 `--moments-user <wxid>`，每次都全量拉一遍，写入时只新增文件。旧 JSON 和 CAS 一个都不改、不删。拉取和映射与区间模式相同，不同在写入：
+**朋友圈累积模式**（默认，2026-12-20 起）：`--self-moments` 或 `--moments-user <wxid>` 不加 `--snapshot` 就走这里。每次都全量拉一遍，写入时只新增文件。旧 JSON 和 CAS 一个都不改、不删。拉取和映射与区间模式相同，不同在写入：
 
 - 每次拉取最多新增一份 `朋友圈导出_累积_<本地拉取时刻 YYYYMMDD-HHMMSS>_<digest>.json`，同一秒撞名时加 `_2`、`_3`。它是合法的 canonical 朋友圈 JSON，另有一个 `accumulate` 块：`pulledAt`、`requestedRange`，以及 `seen`（本次看到的每条动态的 `[username, id, 版本指纹]`）。`posts` 只放输出根里**还没有的版本**，逐条原样。版本指纹覆盖整条动态，只排除媒体、实况、评论表情里的 CDN 链接字段（键名以 `url` 结尾或等于 `thumb`）。所以评论增删、点赞、昵称、正文、媒体 md5 任何一处变了，都会存成新版本。
 - 「库里已有」只认 `--out` 根级、实际账号集合相同的**累积文件**里真实存在的 `posts`。区间和单日快照不算：它们以后可能被同名覆写或退役，回执不能靠它们存版本。所以在已有快照的目录里第一次累积时，会把本次全部版本存一遍，控制台报「首次存进累积库」的个数。不过「新动态」「历史新增」「本次未见」这几项统计仍参考全部快照。手工删掉旧累积文件后，下次拉取会把缺的版本重新写回来。
@@ -305,8 +308,8 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --start 2010-01-01
 - 输出根里有同 digest、同账号集合的累积文件时，区间发布进入只增状态：导出根的 `publish_range` 和归档摄取都**不退役任何旧区间**；同名且字节不同的区间一律加 `_保留_` 后缀另存，不覆写。归档摄取把同批带进来的累积文件也算在内。累积文件本身进归档时按普通文件搬运，不进区间退役。
 
 ```powershell
-# 累积拉取某人的朋友圈；重跑只追加，不删不改
-python "$SkillRoot\scripts\export_bulk_raw.py" --moments-user <wxid> --accumulate --out <raw输出根> --config <config.toml>
+# 累积拉取某人的朋友圈（默认模式）；重跑只追加，不删不改
+python "$SkillRoot\scripts\export_bulk_raw.py" --moments-user <wxid> --out <raw输出根> --config <config.toml>
 ```
 
 渲染端（`per_post`）合并同一条动态的所有版本，规则见 [朋友圈格式](processed-format.md#4-朋友圈自己与目标-sidecar)。日常链路的目标朋友圈仍是单日拉取，不走累积模式。

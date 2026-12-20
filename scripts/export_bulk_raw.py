@@ -33,20 +33,26 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", required=True, help="canonical raw 的显式输出根。")
     parser.add_argument(
         "--self-moments", action="store_true",
-        help="只导配置中本人的朋友圈区间为一份 raw；不进入聊天导出或续跑。",
+        help="只导配置中本人的朋友圈；默认走累积模式（见 --snapshot）。不进入聊天导出或续跑。",
     )
     parser.add_argument(
         "--moments-user",
         action="append",
         default=[],
         metavar="WXID",
-        help="只导指定账号（wxid，可重复）的朋友圈；与 --self-moments 二选一，不进入聊天导出或续跑。",
+        help="只导指定账号（wxid，可重复）的朋友圈；与 --self-moments 二选一；默认走累积模式。不进入聊天导出或续跑。",
+    )
+    parser.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="朋友圈改用区间快照模式（旧默认）：发布一份区间 JSON，被完全覆盖的旧区间会被删除；"
+        "须搭配 --self-moments 或 --moments-user。缺省区间终点为昨天。",
     )
     parser.add_argument(
         "--accumulate",
         action="store_true",
-        help="朋友圈累积模式：全量拉取，只新增一份回执与库里没有的动态版本，不改不删任何旧文件；"
-        "须搭配 --self-moments 或 --moments-user。缺省区间终点为今天。",
+        help="朋友圈累积模式，现已是默认，保留以兼容旧命令：全量拉取，只新增一份回执与库里没有的动态版本，"
+        "不改不删任何旧文件；缺省区间终点为今天。",
     )
     parser.add_argument(
         "--session",
@@ -112,8 +118,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.self_moments and moments_user:
                 parser.error("--self-moments 与 --moments-user 只能二选一。")
             moments_mode = "--self-moments" if args.self_moments else "--moments-user" if moments_user else None
-            if args.accumulate and moments_mode is None:
-                parser.error("--accumulate 须搭配 --self-moments 或 --moments-user。")
+            for flag, given in (("--accumulate", args.accumulate), ("--snapshot", args.snapshot)):
+                if given and moments_mode is None:
+                    parser.error(f"{flag} 须搭配 --self-moments 或 --moments-user。")
+            if args.accumulate and args.snapshot:
+                parser.error("--accumulate 与 --snapshot 只能二选一（不写即累积）。")
             if moments_mode and any(
                 any(option.startswith(token.partition("=")[0]) for option in chat_options)
                 for token in raw_argv if token.startswith("--")
@@ -142,8 +151,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         cfg = load_config(config_path)
         moments_user = sorted({value.strip() for value in args.moments_user if value.strip()})
         if args.self_moments or moments_user:
+            # Accumulate is the default for moments; --snapshot keeps the old
+            # range publication that may retire covered snapshots.
+            accumulate = not args.snapshot
             if start is None or end is None:
-                start, end = (_configured_accumulate_range(cfg) if args.accumulate
+                start, end = (_configured_accumulate_range(cfg) if accumulate
                               else _configured_bulk_range(cfg))
                 source = "config"
             else:
@@ -173,7 +185,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             backend = WeflowApiBackend(cfg)
             backend.prepare_bulk_export()
             moments = backend.export_moments_range(
-                usernames, start, end, raw_root=raw_root, accumulate=args.accumulate,
+                usernames, start, end, raw_root=raw_root, accumulate=accumulate,
             )
             assert moments is not None
             if moments.accumulate is not None:
