@@ -19,6 +19,7 @@ from wechat_diary_core.backends.weflow_api.backend import BulkExportResult, Wefl
 from wechat_diary_core.backends.weflow_api.bulk_plan import BulkExportPlan
 from wechat_diary_core.backends.weflow_api.failure_state import normalize_error_text
 from wechat_diary_core.config import load_config
+from wechat_diary_core.moments_accumulate import describe_result
 from wechat_diary_core.moments_ranges import REVIEW_EXIT_CODE
 from wechat_diary_core.workspace_discovery import WorkspaceResolutionError, resolve_config_path
 
@@ -33,6 +34,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--self-moments", action="store_true",
         help="只导配置中本人的朋友圈区间为一份 raw；不进入聊天导出或续跑。",
+    )
+    parser.add_argument(
+        "--moments-user",
+        action="append",
+        default=[],
+        metavar="WXID",
+        help="只导指定账号（wxid，可重复）的朋友圈；与 --self-moments 二选一，不进入聊天导出或续跑。",
+    )
+    parser.add_argument(
+        "--accumulate",
+        action="store_true",
+        help="朋友圈累积模式：全量拉取，只新增一份回执与库里没有的动态版本，不改不删任何旧文件；"
+        "须搭配 --self-moments 或 --moments-user。缺省区间终点为今天。",
     )
     parser.add_argument(
         "--session",
@@ -92,11 +106,19 @@ def main(argv: list[str] | None = None) -> int:
                 "--session", "--force", "--chunk-target", "--replan",
                 "--expand-range", "--retry-no-local-records",
             }
-            if args.self_moments and any(
+            moments_user = [value.strip() for value in args.moments_user if value.strip()]
+            if args.moments_user and not moments_user:
+                parser.error("--moments-user 不能为空。")
+            if args.self_moments and moments_user:
+                parser.error("--self-moments 与 --moments-user 只能二选一。")
+            moments_mode = "--self-moments" if args.self_moments else "--moments-user" if moments_user else None
+            if args.accumulate and moments_mode is None:
+                parser.error("--accumulate 须搭配 --self-moments 或 --moments-user。")
+            if moments_mode and any(
                 any(option.startswith(token.partition("=")[0]) for option in chat_options)
                 for token in raw_argv if token.startswith("--")
             ):
-                parser.error("--self-moments 不能搭配聊天选择、规划或续跑参数。")
+                parser.error(f"{moments_mode} 不能搭配聊天选择、规划或续跑参数。")
             return _run(parser, args)
     except OSError as exc:
         print(f"批量 raw 导出失败：无法写入 --log：{exc}", file=sys.stderr)
@@ -118,9 +140,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         raw_root = _resolve_output_path(args.out)
         config_path = resolve_config_path(args.config)
         cfg = load_config(config_path)
-        if args.self_moments:
+        moments_user = sorted({value.strip() for value in args.moments_user if value.strip()})
+        if args.self_moments or moments_user:
             if start is None or end is None:
-                start, end = _configured_bulk_range(cfg)
+                start, end = (_configured_accumulate_range(cfg) if args.accumulate
+                              else _configured_bulk_range(cfg))
                 source = "config"
             else:
                 source = "cli"
@@ -130,23 +154,37 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             if args.print_range:
                 _print_range_json(resolution)
                 return 0
-            print(f"本人朋友圈实际区间（{source}）：{start}~{end}（首尾包含）。")
-            usernames = sorted({
-                value.strip() for value in cfg.daily_export.self_moments_usernames
-                if value.strip()
-            })
-            if not usernames:
-                raise ValueError(
-                    "请在 [daily_export].self_moments_usernames 配置本人账号；"
-                    "名单为空，已拒绝导出。"
-                )
+            who = "本人朋友圈" if args.self_moments else "指定账号朋友圈"
+            print(f"{who}实际区间（{source}）：{start}~{end}（首尾包含）。")
+            if args.self_moments:
+                usernames = sorted({
+                    value.strip() for value in cfg.daily_export.self_moments_usernames
+                    if value.strip()
+                })
+                if not usernames:
+                    raise ValueError(
+                        "请在 [daily_export].self_moments_usernames 配置本人账号；"
+                        "名单为空，已拒绝导出。"
+                    )
+            else:
+                usernames = moments_user
             if cfg.export_backend.backend != "weflow_api":
-                raise RuntimeError("本人朋友圈批量导出只支持 weflow_api 后端")
+                raise RuntimeError(f"{who}批量导出只支持 weflow_api 后端")
             backend = WeflowApiBackend(cfg)
             backend.prepare_bulk_export()
-            moments = backend.export_moments_range(usernames, start, end, raw_root=raw_root)
+            moments = backend.export_moments_range(
+                usernames, start, end, raw_root=raw_root, accumulate=args.accumulate,
+            )
             assert moments is not None
-            print(f"本人朋友圈 raw：{moments.path}")
+            if moments.accumulate is not None:
+                for line in describe_result(moments.accumulate, usernames):
+                    print(line)
+                print(f"媒体发布 {moments.published_media}；未解密/缺失媒体的动态 {moments.missing_media_posts}。")
+                if moments.accumulate.needs_review:
+                    print(f"[WARN] {moments.accumulate.reason}", file=sys.stderr)
+                print("统计仅覆盖本地 SNS 库已缓存动态；在 PC 微信里往下浏览对方朋友圈后可原命令重跑。")
+                return REVIEW_EXIT_CODE if moments.accumulate.needs_review else 0
+            print(f"{who} raw：{moments.path}")
             print(
                 f"汇总：动态 {moments.total_posts}；媒体发布 {moments.published_media}；"
                 f"未解密/缺失媒体的动态 {moments.missing_media_posts}。"
@@ -371,6 +409,21 @@ def _parse_day(value: str) -> date:
         return datetime.strptime(text, "%Y-%m-%d").date()
     except ValueError as exc:
         raise ValueError(f"日期无效：{value!r}；应为 yyyy-mm-dd 或 yyyymmdd。") from exc
+
+
+def _configured_accumulate_range(cfg: Any) -> tuple[date, date]:
+    """Accumulate pulls are full lists: same start, but an empty end means today."""
+
+    start, end = _configured_bulk_range(cfg) if cfg.bulk_export.end else (None, None)
+    if start is None:
+        try:
+            start = _parse_day(cfg.bulk_export.start or "2010-01-01")
+        except ValueError as exc:
+            raise ValueError(f"[bulk_export].start 配置无效：{exc}") from exc
+        end = date.today()
+        if start > end:
+            raise ValueError("[bulk_export].start 不能晚于今天。")
+    return start, end
 
 
 def _configured_bulk_range(cfg: Any) -> tuple[date, date]:

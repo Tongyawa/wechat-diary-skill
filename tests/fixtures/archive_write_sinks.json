@@ -148,7 +148,7 @@
     "write_moments_export:mkdir": 1,
     "write_moments_export:publish_range": 1,
     "write_moments_export:replace": 2,
-    "write_moments_export:unlink": 1,
+    "write_moments_export:unlink": 2,
     "write_moments_export:write_text": 1,
     "write_session_export:mkdir": 2,
     "write_session_export:mkdtemp": 1,
@@ -184,6 +184,15 @@
     "store_media_file:replace": 1,
     "store_media_file:unlink": 1
   },
+  "wechat_diary_core/moments_accumulate.py": {
+    "parse_pulled_at:replace": 1,
+    "write_accumulate:link": 1,
+    "write_accumulate:mkdir": 1,
+    "write_accumulate:open": 1,
+    "write_accumulate:replace": 1,
+    "write_accumulate:unlink": 2,
+    "write_accumulate:write_text": 1
+  },
   "wechat_diary_core/moments_ranges.py": {
     "publish_range:copy2": 1,
     "publish_range:mkdir": 2,
@@ -217,12 +226,13 @@
     "annotate_moment_vision.getter:replace": 1
   },
   "wechat_diary_core/preprocessing/moments.py": {
-    "_archive_per_post:copy2": 2,
     "_archive_per_post:mkdir": 2,
     "_archive_per_post:rmtree": 1,
     "_archive_per_post:write_text": 1,
     "_compact_text:replace": 2,
+    "_export_label:replace": 2,
     "_export_rank:replace": 1,
+    "_localize_media:copy2": 2,
     "_render_post_body:replace": 3,
     "_with_localized_media:copy2": 1,
     "_with_localized_media:mkdir": 1,

@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from .moments_accumulate import accumulate_digest
 from .raw_schema import validate_moments_json
 
 
@@ -60,14 +61,40 @@ class RangePlan:
     media_paths: tuple[Path, ...]
 
 
+def accumulating_store(directory: Path, digest: str, accounts: set[str], extra: tuple[Path, ...] = ()) -> bool:
+    """Whether an accumulate-only store for these accounts lives in ``directory``.
+
+    Such a store keeps every version, so range publication there must not
+    retire or overwrite any range snapshot. ``extra`` are incoming accumulate
+    files of the same batch that are not on disk yet. An unreadable candidate
+    with the same digest counts as present: staying add-only is the safe side.
+    """
+    candidates = list(extra)
+    if directory.is_dir():
+        candidates.extend(p for p in directory.iterdir() if p.is_file())
+    for path in candidates:
+        if accumulate_digest(path) != digest:
+            continue
+        try:
+            names = json.loads(path.read_text(encoding="utf-8-sig"))["filters"]["usernames"]
+        except (OSError, ValueError, TypeError, KeyError):
+            return True
+        if isinstance(names, list) and {str(v) for v in names} == accounts:
+            return True
+    return False
+
+
 def plan_range_publication(source: Path, destination: Path, *, new_media_root: Path,
                            objects: dict[Path, Path] | None = None,
-                           media_objects: dict[Path, Path] | None = None) -> RangePlan:
+                           media_objects: dict[Path, Path] | None = None,
+                           accumulate_extra: tuple[Path, ...] = ()) -> RangePlan:
     """Resolve the existing publication rules without creating a staging folder."""
     digest = range_digest(destination)
     if digest is None:
         raise ValueError('not a range filename')
     incoming = _read(source)
+    accumulating = accumulating_store(destination.parent, digest,
+                                      set(incoming['filters']['usernames']), accumulate_extra)
     media_paths = set()
     if objects is None:
         objects = {p: p for p in destination.parent.iterdir() if p.is_file()} if destination.parent.is_dir() else {}
@@ -82,7 +109,9 @@ def plan_range_publication(source: Path, destination: Path, *, new_media_root: P
             media = _media_object(new_media_root, reference, media_objects, media_paths)
             _fingerprint(media)
     target = destination
-    if destination in objects and not coverage(destination).covered:
+    occupied = destination in objects
+    if occupied and (not _same_bytes(source, objects[destination]) if accumulating
+                     else not coverage(destination).covered):
         # Stable for a given input and occupied destination, including previews.
         # Preserve the established UUID-shaped retention suffix.
         seed = str(destination) + hashlib.sha256(source.read_bytes()).hexdigest()
@@ -97,7 +126,7 @@ def plan_range_publication(source: Path, destination: Path, *, new_media_root: P
             number += 1
     retire, preserved = [], []
     for old in sorted(objects):
-        if old == target or range_digest(old) != digest:
+        if accumulating or old == target or range_digest(old) != digest:
             continue
         proof = coverage(old)
         (retire if proof.covered else preserved).append((old, proof))
@@ -249,7 +278,12 @@ def publish_range(source: Path, destination: Path) -> RangePublication:
                 _fingerprint(_media_path(destination.parent, reference))
         target = destination
         same_name = None
-        if destination.exists():
+        accumulating = accumulating_store(destination.parent, digest, set(incoming["filters"]["usernames"]))
+        if accumulating and destination.exists() and not _same_bytes(staged, destination):
+            # An accumulate store keeps every version: never overwrite a range.
+            stem = destination.stem.split("_保留_", 1)[0]
+            target = destination.with_name(f"{stem}_保留_{uuid.uuid4().hex}.json")
+        elif destination.exists() and not accumulating:
             same_name = compare_coverage(destination, staged, new_media_root=destination.parent)
             if not same_name.covered:
                 stem = destination.stem.split("_保留_", 1)[0]
@@ -258,8 +292,10 @@ def publish_range(source: Path, destination: Path) -> RangePublication:
         needs_review = False
         if same_name is not None and same_name.covered:
             _report_replaced(destination, same_name)
+        if accumulating:
+            print(f"[INFO] 目录里有同账号的朋友圈累积文件，按只增处理：不替换、不退役任何旧区间文件。")
         for old in sorted(destination.parent.iterdir()):
-            if old == target or range_digest(old) != digest:
+            if accumulating or old == target or range_digest(old) != digest:
                 continue
             coverage = compare_coverage(old, target)
             if not coverage.covered:

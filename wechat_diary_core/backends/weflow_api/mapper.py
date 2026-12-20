@@ -26,6 +26,7 @@ from ...media_store import (
     store_media_file,
 )
 from ...raw_schema import validate_moments_json, validate_session_json
+from ...moments_accumulate import AccumulateResult, write_accumulate
 from ...moments_ranges import publish_range
 from ..weflow.naming import sanitize_session_name
 from .appmsg import AppmsgMeta, parse_appmsg
@@ -338,7 +339,7 @@ def write_session_export(
 
 @dataclass(frozen=True)
 class MomentsExportResult:
-    path: Path
+    path: Path | None
     missing_media_posts: int
     published_media: int
     extension_conflicts: int = 0
@@ -347,6 +348,7 @@ class MomentsExportResult:
     earliest_timestamp: int | None = None
     latest_timestamp: int | None = None
     replacement_needs_review: bool = False
+    accumulate: AccumulateResult | None = None
 
 
 def map_moments_json(
@@ -464,12 +466,19 @@ def write_moments_export(
     staging_dir: Path,
     start: date | None = None,
     end: date | None = None,
+    accumulate: bool = False,
 ) -> MomentsExportResult:
-    """Publish staged WeFlow moments media first and canonical JSON last."""
+    """Publish staged WeFlow moments media first and canonical JSON last.
+
+    ``accumulate=True`` (range only) writes an add-only receipt with new
+    post versions instead of a range snapshot; nothing existing is retired.
+    """
 
     if export_date is not None:
         if start is not None or end is not None:
             raise ValueError("朋友圈单日与区间参数不能同时提供")
+        if accumulate:
+            raise ValueError("朋友圈累积模式只支持区间")
         start = end = export_date
         filename = moments_filename(usernames, export_date)
     else:
@@ -538,7 +547,14 @@ def write_moments_export(
     # JSON is the live discovery marker, so it is published only after every
     # available media file is in place. Missing decrypted media stays URL-only.
     replacement_needs_review = False
-    if export_date is None:
+    accumulated = None
+    if accumulate:
+        assert start is not None and end is not None
+        accumulated = write_accumulate(raw_root, data, usernames=usernames, start=start, end=end)
+        canonical_stage.unlink(missing_ok=True)
+        destination = accumulated.path
+        replacement_needs_review = accumulated.needs_review
+    elif export_date is None:
         publication = publish_range(canonical_stage, destination)
         destination = publication.path
         replacement_needs_review = publication.needs_review
@@ -558,6 +574,7 @@ def write_moments_export(
         earliest_timestamp=min(timestamps) if timestamps else None,
         latest_timestamp=max(timestamps) if timestamps else None,
         replacement_needs_review=replacement_needs_review,
+        accumulate=accumulated,
     )
 
 

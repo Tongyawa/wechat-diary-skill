@@ -16,8 +16,9 @@ SINKS = {
     "copytree", "move", "replace", "rename", "unlink", "rmdir", "rmtree", "mkdir",
     "mkstemp", "mkdtemp", "_atomic_bytes", "atomic_replace_bytes", "_replace_file",
     "merge_tree", "merge_raw_exports_into_archive", "apply_raw_ingest_plan",
-    "publish_range", "_unlink", "merge_processed_into_archive",
+    "publish_range", "_unlink", "merge_processed_into_archive", "link",
 }
+OS_WRITE_FLAGS = {"O_CREAT", "O_WRONLY", "O_RDWR", "O_TRUNC", "O_APPEND"}
 
 
 def inventory(source):
@@ -43,7 +44,10 @@ def inventory(source):
                 and any(flag in value.value for flag in "wax+")
                 for value in [*(node.args[1:] if isinstance(node.func, ast.Name) else node.args),
                               *(k.value for k in node.keywords if k.arg == "mode")])
-            if name in SINKS or is_open_write:
+            is_os_open_write = name == "open" and isinstance(node.func, ast.Attribute) and any(
+                isinstance(flag, ast.Attribute) and flag.attr in OS_WRITE_FLAGS
+                for value in node.args[1:] for flag in ast.walk(value))
+            if name in SINKS or is_open_write or is_os_open_write:
                 found[(".".join(self.stack) or "<module>") + ":" + name] += 1
             self.generic_visit(node)
     Scan().visit(tree)
@@ -69,6 +73,8 @@ class ArchiveWriteContractTests(unittest.TestCase):
             "from shutil import copyfile as hidden\ndef unsafe(a,b):\n    hidden(a,b)\n",
             "from ranges import publish_range as hidden\ndef unsafe(a,b):\n    hidden(a,b)\n",
             "from workspace import merge_processed_into_archive as hidden\ndef unsafe(a,b):\n    hidden(a,b)\n",
+            "import os\ndef unsafe(a,b):\n    os.link(a,b)\n",
+            "import os\ndef unsafe(p):\n    os.close(os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY))\n",
         ]:
             with self.subTest(source=source):
                 self.assertNotEqual(inventory(source), clean)

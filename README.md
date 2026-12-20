@@ -179,6 +179,16 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --out <raw输出�
 
 动态来自本地 SNS 库缓存；已有动态的媒体可能通过 CDN 下载。未缓存的更早动态无法经 WeFlow HTTP API 主动补拉。可先在 PC 微信中打开本人朋友圈并向下浏览，再用原命令重跑；是否补齐应核对按年数量和最早时间。
 
+### 累积导出某人的朋友圈（只增不删）
+
+想反复重拉某个人（或自己）的朋友圈，又不想丢掉任何拉到过的东西时，加 `--accumulate`：
+
+```powershell
+python "$SkillRoot\scripts\export_bulk_raw.py" --moments-user <wxid> --accumulate --out <raw输出根> --config <config.toml>
+```
+
+每次都是全量拉取，所以新开放可见的历史动态也能发现。写入时只新增一份 `朋友圈导出_累积_<时刻>_<digest>.json`，旧文件一个都不改、不删。这份文件里记着本次看到了哪些动态，只把累积库里还没有的版本原样存进去，所以评论多了或少了、动态真变了，各个版本都留着。区间和单日快照以后可能被覆写，所以不算进累积库；在已有快照的目录里第一次累积时，会把版本全部存一遍。没变化时什么也不写。控制台会列出新动态（含历史新增）、有变化的动态和本次没看到的动态。按条预览会把同一条动态的各版本合起来：评论和点赞取并集，后来不见的标「最新一版未见」，整条没拉到的在正文前注明。细节见 [入口与参数详表](references/entrypoints.md) 和 [朋友圈格式](references/processed-format.md#4-朋友圈自己与目标-sidecar)。日常链路的目标朋友圈仍是逐日拉取，暂未接入累积模式。
+
 朋友圈处理层默认按条分夹：`朋友圈_自己/<yyyy>/<yyyymmdd-HHMMSS>_<摘要>/index.md`，同夹放 `01.jpg`、`02.mp4` 等媒体；目标 sidecar 的 `moments/` 同构。正文、评论、点赞与媒体可在一个夹里查看。可设 `[preprocessing.moments].layout = "daily"` 回退旧的每日 Markdown 加 `media/`。原始 JSON 与 `_media` CAS 不变，历史处理层不自动迁移；详细格式与新旧共存的读法见 [朋友圈格式](references/processed-format.md#4-朋友圈自己与目标-sidecar)。
 
 ### 把历史导出并入长期归档

@@ -11,7 +11,7 @@ import stat
 
 from .archiving import (chat_render_targets, chat_sidecar_targets, SELF_MOMENTS_SUBROOT,
                         normalize_target_subroot)
-from .preprocessing.moments import (MomentsExport, moments_render_targets, per_post_entries,
+from .preprocessing.moments import (MomentsExport, moments_export_from, moments_render_targets, per_post_entries,
                                     discover_moments_exports, load_moments_export)
 from .processed_reporting import (report_raw_result, read_report_text, update_processed_report,
                                   open_report_if_changed)
@@ -86,7 +86,7 @@ def rotate_export_workspace(
     # and isolates held inputs. Collision groups must see both kinds.
     moments_batch = None
     if _moments_layout(cfg) == "per_post" and "raw" in populated:
-        moments_batch = [MomentsExport(p, data['posts'], data.get('filters') or {}, str(data.get('exportTime') or ''))
+        moments_batch = [moments_export_from(p, data)
                          for p, data in _retained_exports(discover_moments_exports(cfg.paths.raw))
                          if isinstance(data.get('posts'), list)]
     retained_inputs: list[Path] = []
@@ -194,8 +194,7 @@ def retained_multi_targets(retained_sources, config, *, moments_batch=None) -> d
     subroot = normalize_target_subroot(daily.target_processed_subroot)
     retained = list(_retained_exports(retained_sources))
     per_post = _moments_layout(config) == 'per_post'
-    held_moments = [MomentsExport(p, d['posts'], d.get('filters') or {}, str(d.get('exportTime') or ''))
-                    for p, d in retained if isinstance(d.get('posts'), list)]
+    held_moments = [moments_export_from(p, d) for p, d in retained if isinstance(d.get('posts'), list)]
     if per_post:
         batch = moments_batch if moments_batch is not None else [
             load_moments_export(p) for p in discover_moments_exports(config.paths.raw)] + held_moments

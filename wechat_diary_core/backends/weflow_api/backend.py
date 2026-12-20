@@ -879,10 +879,13 @@ class WeflowApiBackend:
 
     def export_moments_range(
         self, usernames: list[str], start: date, end: date, *,
-        raw_root: Path, _daily_compat: bool = False,
+        raw_root: Path, _daily_compat: bool = False, accumulate: bool = False,
     ) -> MomentsExportResult | None:
-        """Publish one inclusive moments range without any chat plan or state."""
-        if start > end or (_daily_compat and start != end):
+        """Publish one inclusive moments range without any chat plan or state.
+
+        ``accumulate`` writes an add-only receipt instead of a range snapshot.
+        """
+        if start > end or (_daily_compat and start != end) or (_daily_compat and accumulate):
             raise ValueError("朋友圈日期区间无效")
         if not any(str(value).strip() for value in usernames):
             raise ValueError("朋友圈导出 usernames 不能为空")
@@ -906,6 +909,8 @@ class WeflowApiBackend:
             else:
                 source = Path(file_path)
             dates = {"export_date": start} if _daily_compat else {"start": start, "end": end}
+            if accumulate:
+                dates["accumulate"] = True
             result = write_moments_export(
                 raw_root,
                 source,
@@ -914,7 +919,8 @@ class WeflowApiBackend:
                 **dates,
             )
             if result.missing_media_posts:
-                marker = f"export_moments_media:{result.path.stem}"
+                label = result.path.stem if result.path is not None else f"accumulate-{start:%Y%m%d}-{end:%Y%m%d}"
+                marker = f"export_moments_media:{label}"
                 if marker not in self.partial_failures:
                     self.partial_failures.append(marker)
                 print(

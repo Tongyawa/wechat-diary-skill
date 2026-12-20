@@ -25,6 +25,7 @@ from .chat_identity import (
     preserve_file_sources,
 )
 from .media_store import MEDIA_STORE_NAME, is_media_reference
+from .moments_accumulate import is_accumulate_file
 from .moments_ranges import range_digest, plan_range_publication
 from .preprocessing.image_ocr import _looks_like_image_ref
 from .raw_schema import RawSchemaError, validate_moments_json, validate_session_json
@@ -699,11 +700,15 @@ def plan_raw_ingest(
         plan.range_initial = _range_inventory(archive)
         virtual = {p: p for p in plan.range_initial}
         plan.media_objects = {a.target: a.source for a in plan.actions if a.status == 'ready' and a.kind == 'file'}
+    # Accumulate files arriving in this batch make their range store add-only too.
+    incoming_accumulate = tuple(a.source for a in plan.actions if a.status == 'ready' and a.kind == 'file'
+                                and a.target.parent == archive and is_accumulate_file(a.target))
     for action in range_actions:
         if action.status == 'ready' and action.kind == 'range':
             try:
                 publication = plan_range_publication(action.source, action.target,
-                    new_media_root=archive, objects=virtual, media_objects=plan.media_objects)
+                    new_media_root=archive, objects=virtual, media_objects=plan.media_objects,
+                    accumulate_extra=incoming_accumulate)
                 action.target = publication.target
                 action.target_before = _fingerprint(action.target)
                 digest = range_digest(action.target)

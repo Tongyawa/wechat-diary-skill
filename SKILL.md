@@ -29,6 +29,7 @@ description: 用 WeFlow 导出并清洗微信聊天记录，生成日记、DoneL
 | 打开某天的产物 | ⑥ 打开产物 | `references/entrypoints.md` §6 |
 | 在 Git worktree 做实机验收前，让数据根指向主工作区 | ⑦ 初始化 worktree 配置 | `references/entrypoints.md` §7 |
 | 全部或一组会话、任意日期范围，批量回填 canonical raw | ⑧ 批量 raw 导出 | `references/entrypoints.md` §8 |
+| 重拉某人（或自己）的朋友圈，看有没有新增（含新开放的历史动态），旧的一条不丢 | ⑧ 批量 raw 导出，加 `--moments-user <wxid>`（或 `--self-moments`）和 `--accumulate` | `references/entrypoints.md` §8「朋友圈累积模式」 |
 | 离线补齐 canonical raw 里的群成员裸 wxid 名字 | ⑨ 群名字回填 | `references/entrypoints.md` §9 |
 | 修复暂存态全量 canonical raw 的群成员名字口径 | ⑩ 暂存态群名字重算 | `references/entrypoints.md` §10 |
 | 找回历史 canonical 中卡片或位置裸标签丢失的内容 | ⑪ appmsg 内容回填 | `references/entrypoints.md` §11 |

@@ -14,6 +14,8 @@ import html
 import unicodedata
 
 from ..config import Config, load_config
+from ..moments_accumulate import (accumulate_ordinal, comment_identity, is_accumulate_file, parse_pulled_at,
+                                  receipt_of, version_fingerprint)
 from ..raw_schema import RawSchemaError, validate_moments_json
 from .exceptions import InvalidExportError
 from .image_vision import VisionDescriber, annotate_moment_vision
@@ -29,6 +31,8 @@ class MomentsExport:
     posts: list[Post]
     filters: dict[str, Any]
     export_time: str = ""
+    # Accumulate receipt (``accumulate`` block) of an add-only pull, if any.
+    accumulate: dict[str, Any] | None = None
 
 
 def load_moments_export(path: str | Path) -> MomentsExport:
@@ -51,7 +55,19 @@ def load_moments_export(path: str | Path) -> MomentsExport:
         raise InvalidExportError(f"{file}: {exc}") from exc
     posts = list(data.get("posts") or [])
     filters = dict(data.get("filters") or {})
-    return MomentsExport(source_path=file, posts=posts, filters=filters, export_time=str(data.get("exportTime") or ""))
+    return moments_export_from(file, data, posts=posts)
+
+
+def moments_export_from(path: Path, data: dict[str, Any], *, posts: list[Post] | None = None) -> MomentsExport:
+    """Build an export from already-read JSON, keeping any accumulate receipt.
+
+    Rendering and B' planning must see the same receipts, or they could pick
+    different newest versions of a post.
+    """
+    receipt = receipt_of(data) if is_accumulate_file(Path(path)) else None
+    return MomentsExport(source_path=Path(path), posts=list(data.get("posts") or []) if posts is None else posts,
+                         filters=dict(data.get("filters") or {}),
+                         export_time=str(data.get("exportTime") or ""), accumulate=receipt)
 
 
 def discover_moments_exports(root: str | Path) -> list[Path]:
@@ -333,20 +349,306 @@ def _export_rank(export: MomentsExport, post: Post) -> tuple:
     return rank, export.source_path.as_posix(), json.dumps(post, sort_keys=True, ensure_ascii=True)
 
 
+UNSEEN_MARK = "（最新一版未见）"
+
+
+@dataclass(frozen=True)
+class _Receipt:
+    pulled: float
+    pulled_text: str
+    usernames: frozenset[str]
+    start: str
+    end: str
+    seen: frozenset[tuple[str, str]]
+    versions: frozenset[tuple[str, str, str]]
+    ordinal: int = 1
+
+
+@dataclass(frozen=True)
+class _AuthorNames:
+    current: str
+    aliases: frozenset[str]
+
+    def display(self, name: str) -> str:
+        return self.current if name in self.aliases else name
+
+
+def _author_names(versions) -> dict[str, _AuthorNames]:
+    """Every author nickname seen in the batch maps to one display name.
+
+    WeFlow stamps each post with the name current when the client loaded
+    it, so one pull mixes old names, the new nickname and the user's remark
+    (real 2026-12-20 pull: 183/1/1). The name carried by most posts' newest
+    versions wins; ties go to the newest. A single freshly loaded post must
+    not rename the whole stream.
+    """
+    aliases: dict[str, set[str]] = defaultdict(set)
+    votes: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+    for (username, _), items in versions.items():
+        for rank, post, _export in items:
+            name = _safe(post.get("nickname"))
+            if name and name != username:
+                aliases[username].add(name)
+        rank, post, _export = max(items, key=lambda item: item[0])
+        name = _safe(post.get("nickname"))
+        if name and name != username:
+            votes[username][name].append(rank)
+    result = {}
+    for username, names in aliases.items():
+        ballot = votes.get(username) or {}
+        current = max(ballot, key=lambda name: (len(ballot[name]), max(ballot[name]))) if ballot else sorted(names)[0]
+        result[username] = _AuthorNames(current, frozenset(names))
+    return result
+
+
+def _receipts(exports: Sequence[MomentsExport]) -> list[_Receipt]:
+    found = []
+    for export in exports:
+        block = export.accumulate
+        if not block:
+            continue
+        pulled = parse_pulled_at(block.get("pulledAt"))
+        window = block.get("requestedRange") if isinstance(block.get("requestedRange"), dict) else {}
+        if pulled is None or not window.get("start") or not window.get("end"):
+            continue
+        found.append(_Receipt(pulled, _local_minute(pulled), frozenset(export.filters.get("usernames") or []),
+                              str(window["start"]), str(window["end"]),
+                              frozenset((row[0], row[1]) for row in block["seen"]),
+                              frozenset(tuple(row) for row in block["seen"]),
+                              accumulate_ordinal(export.source_path)))
+    return found
+
+
+def _local_minute(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+
+
+def _content_key(post: Post) -> tuple:
+    # Never infer image/video/Live Photo from localPath: a pull that failed
+    # to decrypt one file must not look like an edited post.
+    location = post.get("location") or {}
+    media = [m for m in post.get("media") or [] if isinstance(m, dict)]
+    return (_safe(post.get("contentDesc")),
+            tuple(_safe(location.get(k)) for k in ("poiName", "address", "cityName")),
+            len(media), tuple(_safe(m.get("type")) for m in media))
+
+
+def _comment_key(comment: dict[str, Any], author: _AuthorNames | None) -> tuple:
+    is_author = author is not None and _safe(comment.get("nickname")) in author.aliases
+    return is_author, comment_identity(comment)
+
+
+def _with_author_names(comment: dict[str, Any], author: _AuthorNames | None) -> dict[str, Any]:
+    if author is None:
+        return comment
+    shown = dict(comment)
+    for field in ("nickname", "refNickname"):
+        if _safe(shown.get(field)):
+            shown[field] = author.display(_safe(shown[field]))
+    return shown
+
+
+def _merge_comments(ordered: list[Post], author: _AuthorNames | None) -> list[dict[str, Any]]:
+    """Union over versions (newest first): old-only comments keep their place."""
+    merged = [(_comment_key(c, author), _with_author_names(c, author))
+              for c in ordered[0].get("comments") or [] if isinstance(c, dict)]
+    for older in ordered[1:]:
+        position = -1
+        for comment in older.get("comments") or []:
+            if not isinstance(comment, dict):
+                continue
+            key = _comment_key(comment, author)
+            match = next((i for i in range(position + 1, len(merged)) if merged[i][0] == key), None)
+            if match is None:
+                shown = _with_author_names(comment, author)
+                shown["_unseen"] = True
+                position += 1
+                merged.insert(position, (key, shown))
+            else:
+                position = match
+    return [comment for _, comment in merged]
+
+
+def _like_name(like: Any) -> str:
+    if isinstance(like, dict):
+        return _safe(like.get("nickname")) or _safe(like.get("username")) or "未知"
+    return str(like)
+
+
+def _merge_likes(ordered: list[Post], author: _AuthorNames | None) -> list[Any]:
+    show = (lambda name: author.display(name)) if author is not None else (lambda name: name)
+    latest = ordered[0].get("likes") or []
+    names = [show(_like_name(like)) for like in latest]
+    counts: dict[str, int] = defaultdict(int)
+    for name in names:
+        counts[name] += 1
+    extra = []
+    for older in ordered[1:]:
+        older_counts: dict[str, int] = defaultdict(int)
+        for like in older.get("likes") or []:
+            name = show(_like_name(like))
+            older_counts[name] += 1
+            if older_counts[name] > counts[name]:
+                counts[name] += 1
+                extra.append(name + UNSEEN_MARK)
+    if not extra and names == [_like_name(like) for like in latest]:
+        return list(latest)
+    return names + extra
+
+
+def _pick_media(main: Post, group: list[tuple[Post, MomentsExport]]) -> list[Any]:
+    """Each slot and Live Photo independently takes the newest local file."""
+    picked = []
+    for ordinal, item in enumerate(main.get("media") or []):
+        if not isinstance(item, dict):
+            picked.append(item)
+            continue
+        chosen = dict(item)
+        still = live = None
+        for post, export in group:
+            media = post.get("media") or []
+            candidate = media[ordinal] if ordinal < len(media) and isinstance(media[ordinal], dict) else {}
+            found = _locate_media_source(_safe(candidate.get("localPath")), export.source_path.parent)
+            if still is None and found is not None:
+                still = found
+                if post is not main:
+                    chosen["localPath"] = str(found.resolve())
+            if live is None:
+                motion, _declared = _locate_live_source(candidate, found, export.source_path.parent)
+                if motion is not None:
+                    live = motion
+                    if post is not main:
+                        declared = item.get("livePhoto")
+                        chosen["livePhoto"] = dict(declared) if isinstance(declared, dict) else {}
+                        chosen["livePhoto"]["localPath"] = str(motion.resolve())
+            if still is not None and live is not None:
+                break
+        picked.append(chosen)
+    return picked
+
+
+def _absolute_media(post: Post, export: MomentsExport) -> list[Any]:
+    result = []
+    for item in post.get("media") or []:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        item = dict(item)
+        found = _locate_media_source(_safe(item.get("localPath")), export.source_path.parent)
+        if found is not None:
+            item["localPath"] = str(found.resolve())
+        motion, _declared = _locate_live_source(item, found, export.source_path.parent)
+        if motion is not None:
+            live = dict(item.get("livePhoto")) if isinstance(item.get("livePhoto"), dict) else {}
+            live["localPath"] = str(motion.resolve())
+            item["livePhoto"] = live
+        result.append(item)
+    return result
+
+
+def _unseen_note(key: tuple[str, str], post: Post, items, receipts: list[_Receipt]) -> str:
+    day = _post_day(post)
+    covering = [r for r in receipts if key[0] in r.usernames and r.start <= day <= r.end]
+    if not covering:
+        return ""
+    latest = max(covering, key=lambda r: (r.pulled, r.ordinal))
+    if key in latest.seen:
+        return ""
+    times = [r.pulled for r in receipts if key in r.seen]
+    for rank, _post, export in items:
+        if export.accumulate is None and rank[0][0] != float("-inf"):
+            times.append(rank[0][0])
+        elif export.accumulate is not None:
+            pulled = parse_pulled_at(export.accumulate.get("pulledAt"))
+            if pulled is not None:
+                times.append(pulled)
+    last = f"；最后见于 {_local_minute(max(times))}" if times else ""
+    return f"最近一次全量拉取（{latest.pulled_text}）未见这条{last}"
+
+
+def _uses_old_author_name(post: Post, author: _AuthorNames | None) -> bool:
+    if author is None:
+        return False
+    old = author.aliases - {author.current}
+    names = [_safe(post.get("nickname"))]
+    names += [_safe(c.get(field)) for c in post.get("comments") or [] if isinstance(c, dict)
+              for field in ("nickname", "refNickname")]
+    names += [_like_name(like) for like in post.get("likes") or []]
+    return any(name in old for name in names)
+
+
+def _merge_versions(key, items, author: _AuthorNames | None, receipts: list[_Receipt]) -> Post:
+    """Merge ascending-ranked versions; a lone plain version stays as is."""
+    _, main, main_export = items[-1]
+    note = _unseen_note(key, main, items, receipts) if receipts else ""
+    if len(items) == 1 and not note and not _uses_old_author_name(main, author):
+        return main
+    newest_first = [(post, export) for _, post, export in reversed(items)]
+    merged = dict(main)
+    if author is not None and _safe(main.get("nickname")) in author.aliases:
+        merged["nickname"] = author.current
+    main_key = _content_key(main)
+    same = [(post, export) for post, export in newest_first if _content_key(post) == main_key]
+    merged["media"] = _pick_media(main, same)
+    ordered = [post for post, _ in newest_first]
+    merged["comments"] = _merge_comments(ordered, author)
+    merged["likes"] = _merge_likes(ordered, author)
+    others, keys = [], {main_key}
+    for post, export in newest_first:
+        content = _content_key(post)
+        if content in keys:
+            continue
+        keys.add(content)
+        other = dict(post)
+        other["media"] = _absolute_media(post, export)
+        other["_exported"] = export.export_time
+        others.append(other)
+    if others:
+        merged["_other_versions"] = others
+    if note:
+        merged["_unseen_note"] = note
+    sources = {export.source_path.name for _, _, export in items}
+    if len(sources) > 1:
+        merged["_merged_sources"] = len(sources)
+    return merged
+
+
 def per_post_entries(exports: Sequence[MomentsExport], usernames: Sequence[str] | None,
                      subroot: str | Path) -> list[tuple[Path, Post, MomentsExport]]:
-    """Shared batch selection, deduplication and naming for rendering and B'."""
+    """Shared batch selection, version merging and naming for rendering and B'.
+
+    Every version of a ``(username, id)`` in the batch is merged into one
+    post. The newest version supplies the text and names the folder; "newest"
+    is the latest moment a version was seen, so an accumulate receipt that saw
+    an older version again (a like undone and redone) makes it current. The
+    folder name comes from that version's own data, never from media fallback
+    that depends on which files exist. Comments and likes are unions; media
+    fall back per slot to the newest version with a local file; other content
+    becomes ``_other_versions``.
+    """
     target_set = {str(n).strip() for n in usernames if str(n).strip()} if usernames is not None else None
-    selected: dict[tuple[str, str], tuple[Post, MomentsExport]] = {}
+    receipts = _receipts(exports)
+    last_seen: dict[tuple[str, str, str], tuple[float, int]] = {}
+    for receipt in receipts:
+        for version in receipt.versions:
+            last_seen[version] = max(last_seen.get(version, (float("-inf"), 0)), (receipt.pulled, receipt.ordinal))
+    versions: dict[tuple[str, str], list[tuple[tuple, Post, MomentsExport]]] = defaultdict(list)
     for export in exports:
         for post in _selected_posts(export, target_set):
             key = (_safe(post.get("username")), _safe(post.get("id")))
-            previous = selected.get(key)
-            if previous is None or _export_rank(export, post) > _export_rank(previous[1], previous[0]):
-                selected[key] = post, export
+            rank = _export_rank(export, post)
+            seen = last_seen.get((key[0], key[1], version_fingerprint(post))) if last_seen else None
+            moment = (rank[0], 0) if seen is None else max((rank[0], 0), seen)
+            versions[key].append(((moment, *rank), post, export))
+    authors = _author_names(versions)
+    selected: dict[tuple[str, str], tuple[Post, MomentsExport, Post]] = {}
+    for key, items in versions.items():
+        items.sort(key=lambda item: item[0])
+        main = items[-1][1]
+        selected[key] = _merge_versions(key, items, authors.get(key[0]), receipts), items[-1][2], main
     groups: dict[str, list] = defaultdict(list)
-    for key, (post, export) in selected.items():
-        relative = Path(subroot) / _post_directory(post)
+    for key, (post, export, main) in selected.items():
+        relative = Path(subroot) / _post_directory(main)
         groups[relative.as_posix().casefold()].append((relative, key, post, export))
     entries = []
     for group in groups.values():
@@ -367,14 +669,11 @@ def _archive_per_post(exports, usernames, cfg, subroot, clear_first, describer):
     # Do not truncate by absolute root length: it would change names between
     # live and archived roots. Refuse before deleting previous output instead.
     for relative, post, export in entries:
+        folder = cfg.paths.processed / relative.parent
         candidates = [cfg.paths.processed / relative]
-        for ordinal, media in enumerate(post.get("media") or [], 1):
-            source = _locate_media_source(_safe(media.get("localPath")), export.source_path.parent)
-            if source is not None:
-                candidates.append(cfg.paths.processed / relative.parent / f"{ordinal:02d}{source.suffix}")
-            live_source, _ = _locate_live_source(media, source, export.source_path.parent)
-            if live_source is not None:
-                candidates.append(cfg.paths.processed / relative.parent / f"{ordinal:02d}_live{live_source.suffix}")
+        for prefix, media_list in _media_sets(post):
+            candidates.extend(folder / name for name in
+                              _localize_media(post, media_list, export.source_path.parent, folder, prefix, copy=False)[1])
         if any(len(str(p.absolute()).encode("utf-16-le")) // 2 >= 260 for p in candidates):
             raise ValueError("Moments output exceeds Windows MAX_PATH; shorten paths.processed")
     if clear_first and root.exists():
@@ -385,35 +684,64 @@ def _archive_per_post(exports, usernames, cfg, subroot, clear_first, describer):
         out = cfg.paths.processed / relative
         out.parent.mkdir(parents=True, exist_ok=True)
         localized = dict(post)
-        localized["media"] = []
-        for ordinal, media in enumerate(post.get("media") or [], 1):
-            item = dict(media)
-            item["_share_link_placeholder"] = _is_share_link(post, media)
-            source = _locate_media_source(_safe(media.get("localPath")), export.source_path.parent)
-            item["localPath"] = ""
-            if source is not None:
-                name = f"{ordinal:02d}{source.suffix}"
-                shutil.copy2(source, out.parent / name)
-                item["localPath"] = name
-            # The motion half of a Live Photo shares the still's ordinal so the
-            # pair reads as one item; it never enters vision (nested, not media[]).
-            live_source, live_expected = _locate_live_source(media, source, export.source_path.parent)
-            if live_expected:
-                declared = media.get("livePhoto")
-                live_item = dict(declared) if isinstance(declared, dict) else {}
-                live_item["localPath"] = ""
-                if live_source is not None:
-                    live_name = f"{ordinal:02d}_live{live_source.suffix}"
-                    shutil.copy2(live_source, out.parent / live_name)
-                    live_item["localPath"] = live_name
-                item["livePhoto"] = live_item
-            localized["media"].append(item)
+        localized["media"] = _localize_media(post, post.get("media") or [], export.source_path.parent, out.parent, "")[0]
+        others = []
+        for number, other in enumerate(post.get("_other_versions") or [], 1):
+            other = dict(other)
+            other["media"] = _localize_media(other, other.get("media") or [], export.source_path.parent,
+                                             out.parent, f"v{number}_")[0]
+            others.append(other)
+        if others:
+            localized["_other_versions"] = others
         annotate_moment_vision([localized], out.parent, cfg.preprocessing.image_vision,
                                cfg.paths.archived, describer=describer,
                                label_settings=cfg.preprocessing.image_label, images_only=True)
         out.write_text(_render_post_index(localized, export.source_path.name), encoding="utf-8")
         written.append(out)
     return written
+
+
+def _media_sets(post: Post):
+    yield "", post.get("media") or []
+    for number, other in enumerate(post.get("_other_versions") or [], 1):
+        yield f"v{number}_", other.get("media") or []
+
+
+def _localize_media(post: Post, media_list, export_dir: Path, folder: Path, prefix: str, *,
+                    copy: bool = True) -> tuple[list[dict[str, Any]], list[str]]:
+    """Copy one media list beside index.md as ``<prefix><nn>.<ext>``.
+
+    Merged versions may point at absolute paths in other export folders;
+    ``_locate_media_source`` accepts those as they are.
+    """
+    items, names = [], []
+    for ordinal, media in enumerate(media_list, 1):
+        item = dict(media)
+        item["_share_link_placeholder"] = _is_share_link(post, media)
+        source = _locate_media_source(_safe(media.get("localPath")), export_dir)
+        item["localPath"] = ""
+        if source is not None:
+            name = f"{prefix}{ordinal:02d}{source.suffix}"
+            names.append(name)
+            if copy:
+                shutil.copy2(source, folder / name)
+            item["localPath"] = name
+        # The motion half of a Live Photo shares the still's ordinal so the
+        # pair reads as one item; it never enters vision (nested, not media[]).
+        live_source, live_expected = _locate_live_source(media, source, export_dir)
+        if live_expected:
+            declared = media.get("livePhoto")
+            live_item = dict(declared) if isinstance(declared, dict) else {}
+            live_item["localPath"] = ""
+            if live_source is not None:
+                live_name = f"{prefix}{ordinal:02d}_live{live_source.suffix}"
+                names.append(live_name)
+                if copy:
+                    shutil.copy2(live_source, folder / live_name)
+                live_item["localPath"] = live_name
+            item["livePhoto"] = live_item
+        items.append(item)
+    return items, names
 
 
 def _is_share_link(post: Post, media: dict[str, Any]) -> bool:
@@ -440,10 +768,9 @@ def _render_post_body(content: str) -> str:
     return "  \n".join(lines)
 
 
-def _render_post_index(post: Post, source_name: str) -> str:
-    name = _safe(post.get("nickname")) or _safe(post.get("username")) or "未知"
-    lines = [f"# {_format_time(post)} {name}", "", _render_post_body(str(post.get("contentDesc") or "")), ""]
-    for ordinal, media in enumerate(post.get("media") or [], 1):
+def _render_media_lines(media_list) -> list[str]:
+    lines = []
+    for ordinal, media in enumerate(media_list, 1):
         ref = _safe(media.get("localPath"))
         if not ref:
             placeholder = "[分享链接]" if media.get("_share_link_placeholder") else f"[媒体 {ordinal} 缺失]"
@@ -463,21 +790,57 @@ def _render_post_index(post: Post, source_name: str) -> str:
                 lines.extend([f'<video controls src="{html.escape(live_ref, quote=True)}" title="实况 {ordinal}"></video>', ""])
             else:
                 lines.extend([f"[实况 {ordinal} 视频缺失]", ""])
+    return lines
+
+
+def _location_line(post: Post) -> list[str]:
     location = post.get("location") or {}
     parts = [_safe(location.get("cityName")), _safe(location.get("poiName")) or _safe(location.get("address"))]
-    if any(parts):
-        lines.extend(["📍 " + " - ".join(p for p in parts if p), ""])
+    return ["📍 " + " - ".join(p for p in parts if p), ""] if any(parts) else []
+
+
+def _export_label(value: str) -> str:
+    text = _safe(value)
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text or "时间未知"
+    if moment.tzinfo is not None:
+        moment = moment.astimezone().replace(tzinfo=None)
+    return moment.strftime("%Y-%m-%d %H:%M")
+
+
+def _render_post_index(post: Post, source_name: str) -> str:
+    name = _safe(post.get("nickname")) or _safe(post.get("username")) or "未知"
+    lines = [f"# {_format_time(post)} {name}", ""]
+    note = _safe(post.get("_unseen_note"))
+    if note:
+        lines.extend([f"> {note}", ""])
+    lines.extend([_render_post_body(str(post.get("contentDesc") or "")), ""])
+    lines.extend(_render_media_lines(post.get("media") or []))
+    lines.extend(_location_line(post))
     comments = post.get("comments") or []
     lines.append(f"## 评论 {len(comments)}")
     for comment in comments:
         speaker = _safe(comment.get("nickname")) or "未知"
         target = _safe(comment.get("refNickname"))
-        lines.append(f"- {speaker}" + (f" 回复 {target}" if target else "") + f"：{_comment_body(comment)}")
+        mark = UNSEEN_MARK if comment.get("_unseen") else ""
+        lines.append(f"- {speaker}" + (f" 回复 {target}" if target else "") + f"：{_comment_body(comment)}{mark}")
     likes = post.get("likes") or []
     names = [(_safe(like.get("nickname")) or _safe(like.get("username")) or "未知")
              if isinstance(like, dict) else str(like) for like in likes]
-    lines.extend(["", f"## 点赞 {len(likes)}", "、".join(names), "", "---",
-                  f'动态 ID `{post.get("id", "")}` · 类型 {post.get("type", "")} · 来源 `{source_name}`'])
+    lines.extend(["", f"## 点赞 {len(likes)}", "、".join(names), ""])
+    others = post.get("_other_versions") or []
+    if others:
+        lines.extend([f"## 其他版本 {len(others)}", ""])
+        for number, other in enumerate(others, 1):
+            lines.extend([f"### 较早版本 {number}（导出于 {_export_label(str(other.get('_exported') or ''))}）", "",
+                          _render_post_body(str(other.get("contentDesc") or "")), ""])
+            lines.extend(_render_media_lines(other.get("media") or []))
+            lines.extend(_location_line(other))
+    merged = post.get("_merged_sources")
+    source = f"来源 `{source_name}`" + (f"（并入 {merged} 份导出）" if merged else "")
+    lines.extend(["---", f'动态 ID `{post.get("id", "")}` · 类型 {post.get("type", "")} · {source}'])
     return "\n".join(lines).rstrip() + "\n"
 
 
