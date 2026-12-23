@@ -11,7 +11,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from .moments_accumulate import accumulate_digest
+from .moments_accumulate import accumulate_digest, comment_identity
+from .moments_comments import comment_images, pair_comments
 from .raw_schema import validate_moments_json
 
 
@@ -153,6 +154,32 @@ def _posts(data: dict) -> dict[tuple[str, str], dict]:
 
 
 def _references(post: dict) -> list[tuple[str, str]]:
+    """Every local file a post needs, images attached to comments included."""
+    return _own_references(post) + [
+        ("commentImage", image["localPath"]) for comment in post["comments"] for image in comment_images(comment)]
+
+
+def _comment_image_gaps(old: dict, new: dict | None, found) -> list[str]:
+    """Images of old comments that the same comment no longer carries in ``new``.
+
+    The file still being somewhere in the post is not enough: whose comment an
+    image belongs to is the information at stake. ``found(reference,
+    candidates)`` returns a problem or None.
+    """
+    comments = new["comments"] if new is not None else []
+    pairs = pair_comments(old["comments"], comments, says=comment_identity,
+                          authors={old["nickname"], (new or old)["nickname"]})
+    gaps = []
+    for number, comment in enumerate(old["comments"]):
+        candidates = [image["localPath"] for image in comment_images(comments[pairs[number]])] if number in pairs else []
+        for image in comment_images(comment):
+            problem = found(image["localPath"], candidates)
+            if problem is not None:
+                gaps.append(f"post {old['id']} 第 {number + 1} 条评论的配图 {image['localPath']} {problem}")
+    return gaps
+
+
+def _own_references(post: dict) -> list[tuple[str, str]]:
     refs = []
     for media in post["media"]:
         if media.get("localPath"):
@@ -211,6 +238,23 @@ def compare_coverage(old: Path, new: Path, *, new_media_root: Path | None = None
     """
     if moments_digest(old) is None or moments_digest(old) != moments_digest(new):
         return Coverage(("账号 digest 不同或不是区间文件",))
+    def problem_with(reference: str, candidates: list[str]) -> str | None:
+        """Why no candidate in the new export holds the same bytes, or None."""
+        try:
+            old_path = _media_object(old_media_root or old.parent, reference, media_objects, observed_media)
+            identity = _fingerprint(old_path)
+        except (OSError, ValueError) as exc:
+            return f"旧媒体不可核验：{exc}"
+        errors = []
+        for candidate in candidates:
+            try:
+                new_path = _media_object(new_media_root or new.parent, candidate, media_objects, observed_media)
+                if _fingerprint(new_path) == identity and _same_bytes(old_path, new_path):
+                    return None
+            except (OSError, ValueError) as exc:
+                errors.append(f"{candidate}: {exc}")
+        return "缺少或不可读" + (f"（{'; '.join(errors)}）" if errors else "")
+
     try:
         previous, incoming = _read(old), _read(new)
         old_posts, new_posts = _posts(previous), _posts(incoming)
@@ -226,28 +270,12 @@ def compare_coverage(old: Path, new: Path, *, new_media_root: Path | None = None
                 continue
             for field in ("comments", "likes", "nickname"):
                 changes[field] += int(post.get(field) != current.get(field))
-            new_refs = _references(current)
-            for role, reference in _references(post):
-                try:
-                    old_path = _media_object(old_media_root or old.parent, reference, media_objects, observed_media)
-                    identity = _fingerprint(old_path)
-                    matched = False
-                    errors = []
-                    for new_role, new_reference in new_refs:
-                        if new_role != role:
-                            continue
-                        try:
-                            new_path = _media_object(new_media_root or new.parent, new_reference, media_objects, observed_media)
-                            if _fingerprint(new_path) == identity and _same_bytes(old_path, new_path):
-                                matched = True
-                                break
-                        except (OSError, ValueError) as exc:
-                            errors.append(f"{new_reference}: {exc}")
-                    if not matched:
-                        detail = "; ".join(errors)
-                        reasons.append(f"post {key[1]} 缺少或不可读 {role} {reference}" + (f"（{detail}）" if detail else ""))
-                except (OSError, ValueError) as exc:
-                    reasons.append(f"post {key[1]} 旧媒体不可核验 {role} {reference}：{exc}")
+            new_refs = _own_references(current)
+            for role, reference in _own_references(post):
+                problem = problem_with(reference, [item for new_role, item in new_refs if new_role == role])
+                if problem is not None:
+                    reasons.append(f"post {key[1]} {role} {reference} {problem}")
+            reasons.extend(_comment_image_gaps(post, current, problem_with))
         return Coverage(tuple(reasons), len(old_posts), tuple(changes.items()))
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return Coverage((f"区间快照不可核验：{exc}",))
@@ -312,6 +340,29 @@ def publish_range(source: Path, destination: Path) -> RangePublication:
         return RangePublication(target, needs_review)
     finally:
         shutil.rmtree(staging)
+
+
+def publish_daily(source: Path, destination: Path) -> RangePublication:
+    """Publish one day's JSON over the same day's older file.
+
+    A same-day rerun normally wins. When it would cost an image its comment,
+    the older file stays untouched and the new one is published beside it.
+    """
+    gaps: list[str] = []
+    if destination.is_file():
+        try:
+            older, newer = _posts(_read(destination)), _posts(_read(source))
+        except (OSError, ValueError, TypeError, KeyError):
+            older, newer = {}, {}
+        for key, post in older.items():
+            # Same folder, same content-addressed store: equal names are equal bytes.
+            gaps += _comment_image_gaps(post, newer.get(key), lambda name, names: None if name in names else "不再对应")
+    if gaps:
+        stem = destination.stem.split("_保留_", 1)[0]
+        kept, destination = destination, destination.with_name(f"{stem}_保留_{uuid.uuid4().hex}.json")
+        print(f"[WARN] 保留旧单日文件 {kept.name}，新文件另存为 {destination.name}：" + "；".join(gaps))
+    os.replace(source, destination)
+    return RangePublication(destination, bool(gaps))
 
 
 def _report_replaced(old: Path, coverage: Coverage) -> None:

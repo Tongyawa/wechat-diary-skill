@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator, Mapping, TextIO
@@ -18,7 +18,7 @@ from scripts.export_on_demand import SessionSelectionError, resolve_session
 from wechat_diary_core.backends.weflow_api.backend import BulkExportResult, WeflowApiBackend
 from wechat_diary_core.backends.weflow_api.bulk_plan import BulkExportPlan
 from wechat_diary_core.backends.weflow_api.failure_state import normalize_error_text
-from wechat_diary_core.config import load_config
+from wechat_diary_core.config import MomentsCommentImagesConfig, load_config
 from wechat_diary_core.moments_accumulate import describe_result
 from wechat_diary_core.moments_ranges import REVIEW_EXIT_CODE
 from wechat_diary_core.workspace_discovery import WorkspaceResolutionError, resolve_config_path
@@ -92,6 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="完全离线打印本次实际区间的单行 JSON 后退出；不写任何导出状态。",
     )
+    parser.add_argument(
+        "--skip-comment-images",
+        action="store_true",
+        help="本次不调用 [moments_comment_images].script；以前已补上的朋友圈评论配图照样保留。",
+    )
     parser.add_argument("--config", default=None, help="配置文件路径。")
     return parser
 
@@ -149,6 +154,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         raw_root = _resolve_output_path(args.out)
         config_path = resolve_config_path(args.config)
         cfg = load_config(config_path)
+        if args.skip_comment_images:
+            cfg = replace(cfg, moments_comment_images=MomentsCommentImagesConfig())
         moments_user = sorted({value.strip() for value in args.moments_user if value.strip()})
         if args.self_moments or moments_user:
             # Accumulate is the default for moments; --snapshot keeps the old

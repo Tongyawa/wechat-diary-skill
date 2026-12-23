@@ -20,6 +20,7 @@ PYTHON_ENTRYPOINTS = {
     "backfill_group_names.py",
     "repair_group_names.py",
     "refill_appmsg_content.py",
+    "backfill_moments_comment_images.py",
     "doctor.py",
     "archive_exports.py",
     "init_worktree_config.py",

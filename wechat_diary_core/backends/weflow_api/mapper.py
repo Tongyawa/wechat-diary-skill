@@ -26,8 +26,9 @@ from ...media_store import (
     store_media_file,
 )
 from ...raw_schema import validate_moments_json, validate_session_json
-from ...moments_accumulate import AccumulateResult, write_accumulate
-from ...moments_ranges import publish_range
+from ...moments_accumulate import AccumulateResult, accounts_digest, write_accumulate
+from ...moments_comment_images import CommentImagesResult, fill_comment_images
+from ...moments_ranges import publish_daily, publish_range
 from ..weflow.naming import sanitize_session_name
 from .appmsg import AppmsgMeta, parse_appmsg
 from .emoji import emoji_metadata
@@ -349,6 +350,7 @@ class MomentsExportResult:
     latest_timestamp: int | None = None
     replacement_needs_review: bool = False
     accumulate: AccumulateResult | None = None
+    comment_images: CommentImagesResult | None = None
 
 
 def map_moments_json(
@@ -467,11 +469,19 @@ def write_moments_export(
     start: date | None = None,
     end: date | None = None,
     accumulate: bool = False,
+    comment_images_script: Path | None = None,
+    comment_images_config: Path | None = None,
+    earlier_roots: Sequence[Path] = (),
 ) -> MomentsExportResult:
     """Publish staged WeFlow moments media first and canonical JSON last.
 
     ``accumulate=True`` (range only) writes an add-only receipt with new
     post versions instead of a range snapshot; nothing existing is retired.
+
+    Images attached to comments are not part of a WeFlow export. Those already
+    attached by earlier exports of the same comments are kept (for one day,
+    also from ``earlier_roots``, where its file may have been archived), and
+    ``comment_images_script`` recovers the rest.
     """
 
     if export_date is not None:
@@ -508,6 +518,18 @@ def write_moments_export(
         media_store=raw_root / MEDIA_STORE_NAME,
         media_stats=media_stats,
     )
+    if export_date is not None:
+        earlier = [root / filename for root in (raw_root, *earlier_roots)]
+    else:
+        earlier = sorted(raw_root.glob(f"朋友圈导出_*_{accounts_digest(usernames)}*.json"), reverse=True)
+    comment_images = fill_comment_images(
+        data,
+        script=comment_images_script,
+        config_path=comment_images_config,
+        work_dir=staging_dir,
+        media_store=raw_root / MEDIA_STORE_NAME,
+        earlier=earlier,
+    )
     timestamps = [post["createTime"] for post in data["posts"]]
     if export_date is None:
         if timestamps:
@@ -543,6 +565,10 @@ def write_moments_export(
                     raise FileNotFoundError(f"朋友圈 Live Photo 发布后不存在：{live_relative}")
                 if live_relative:
                     published_media += 1
+        for comment in post["comments"]:
+            for image in comment.get("images") or []:
+                if not (raw_root / Path(image["localPath"])).is_file():
+                    raise FileNotFoundError(f"朋友圈评论配图发布后不存在：{image['localPath']}")
 
     # JSON is the live discovery marker, so it is published only after every
     # available media file is in place. Missing decrypted media stays URL-only.
@@ -559,7 +585,9 @@ def write_moments_export(
         destination = publication.path
         replacement_needs_review = publication.needs_review
     else:
-        os.replace(canonical_stage, destination)
+        publication = publish_daily(canonical_stage, destination)
+        destination = publication.path
+        replacement_needs_review = publication.needs_review
     year_counts: dict[int, int] = {}
     for timestamp in timestamps:
         year = datetime.fromtimestamp(timestamp).year
@@ -575,6 +603,7 @@ def write_moments_export(
         latest_timestamp=max(timestamps) if timestamps else None,
         replacement_needs_review=replacement_needs_review,
         accumulate=accumulated,
+        comment_images=comment_images,
     )
 
 

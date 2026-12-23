@@ -90,6 +90,20 @@ class DoctorTests(unittest.TestCase):
             self.assertEqual("warning", item.status)
             self.assertFalse(item.details["verified"])
 
+    def test_moments_comment_images_is_optional_and_never_claimed_as_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _write_config(root)
+            name = "dependency_moments_comment_images"
+            self.assertNotIn(name, {item.id for item in run_doctor(config, deps=_deps()).checks})
+            with config.open("a", encoding="utf-8") as handle:
+                handle.write('\n[moments_comment_images]\nscript = "recover.py"\n')
+            self.assertEqual("error", _by_id(run_doctor(config, deps=_deps()), name).status)
+            (root / "recover.py").write_text('raise RuntimeError("must never execute")', encoding="utf-8")
+            item = _by_id(run_doctor(config, deps=_deps()), name)
+            self.assertEqual("warning", item.status)
+            self.assertFalse(item.details["verified"])
+
     def test_export_exclusion_reports_only_effective_count(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = run_doctor(

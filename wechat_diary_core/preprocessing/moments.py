@@ -16,6 +16,7 @@ import unicodedata
 from ..config import Config, load_config
 from ..moments_accumulate import (accumulate_ordinal, comment_identity, is_accumulate_file, parse_pulled_at,
                                   receipt_of, version_fingerprint)
+from ..moments_comments import comment_images, pair_comments
 from ..raw_schema import RawSchemaError, validate_moments_json
 from .exceptions import InvalidExportError
 from .image_vision import VisionDescriber, annotate_moment_vision
@@ -448,25 +449,63 @@ def _with_author_names(comment: dict[str, Any], author: _AuthorNames | None) -> 
     return shown
 
 
-def _merge_comments(ordered: list[Post], author: _AuthorNames | None) -> list[dict[str, Any]]:
-    """Union over versions (newest first): old-only comments keep their place."""
-    merged = [(_comment_key(c, author), _with_author_names(c, author))
-              for c in ordered[0].get("comments") or [] if isinstance(c, dict)]
-    for older in ordered[1:]:
+def _merge_comments(newest_first: list[tuple[Post, MomentsExport]], author: _AuthorNames | None) -> list[dict[str, Any]]:
+    """Union over versions (newest first): old-only comments keep their place.
+
+    A comment takes its images from the newest version that has most of them on
+    disk: one pull may have failed to recover what another one did. A version
+    whose image cannot be tied to one certain comment keeps its own line, so
+    an image is neither lost nor shown under somebody else's words.
+    """
+    @dataclass
+    class Line:
+        key: tuple
+        source: dict[str, Any]  # as exported, for telling comments apart; gains the images found for it
+        shown: dict[str, Any]
+        found: int
+
+    def line(comment: dict[str, Any], export: MomentsExport) -> Line:
+        shown = _with_author_names(comment, author)
+        images, found = _resolved_comment_images(comment, export)
+        return Line(_comment_key(comment, author), comment, {**shown, "images": images} if images else shown, found)
+
+    versions = [[line(c, export) for c in post.get("comments") or [] if isinstance(c, dict)]
+                for post, export in newest_first]
+    merged = versions[0]
+    for older in versions[1:]:
+        # Pairing against the lines present before this version adds its own.
+        known = list(merged)
+        pairs = pair_comments([item.source for item in older], [item.source for item in known], says=comment_identity,
+                              authors=author.aliases if author is not None else ()) if any(item.shown.get("images") for item in older) else {}
         position = -1
-        for comment in older.get("comments") or []:
-            if not isinstance(comment, dict):
-                continue
-            key = _comment_key(comment, author)
-            match = next((i for i in range(position + 1, len(merged)) if merged[i][0] == key), None)
-            if match is None:
-                shown = _with_author_names(comment, author)
-                shown["_unseen"] = True
-                position += 1
-                merged.insert(position, (key, shown))
+        for number, item in enumerate(older):
+            if item.shown.get("images"):
+                target = known[pairs[number]] if number in pairs else None
+                match = next((i for i, other in enumerate(merged) if other is target), None)
             else:
-                position = match
-    return [comment for _, comment in merged]
+                match = next((i for i in range(position + 1, len(merged)) if merged[i].key == item.key), None)
+            if match is None:
+                item.shown = {**item.shown, "_unseen": True}
+                position += 1
+                merged.insert(position, item)
+                continue
+            position = match
+            if item.shown.get("images"):
+                merged[match].source = {**merged[match].source,
+                                        "images": comment_images(merged[match].source) + comment_images(item.source)}
+            if item.found > merged[match].found:
+                merged[match].shown = {**merged[match].shown, "images": item.shown["images"]}
+                merged[match].found = item.found
+    return [item.shown for item in merged]
+
+
+def _resolved_comment_images(comment: Any, export: MomentsExport) -> tuple[list[dict[str, Any]], int]:
+    """The comment's images with absolute paths (empty when missing) and how many exist."""
+    images = []
+    for image in comment_images(comment):
+        path = _locate_media_source(_safe(image.get("localPath")), export.source_path.parent)
+        images.append({**image, "localPath": str(path.resolve()) if path is not None else ""})
+    return images, sum(bool(image["localPath"]) for image in images)
 
 
 def _like_name(like: Any) -> str:
@@ -591,7 +630,7 @@ def _merge_versions(key, items, author: _AuthorNames | None, receipts: list[_Rec
     same = [(post, export) for post, export in newest_first if _content_key(post) == main_key]
     merged["media"] = _pick_media(main, same)
     ordered = [post for post, _ in newest_first]
-    merged["comments"] = _merge_comments(ordered, author)
+    merged["comments"] = _merge_comments(newest_first, author)
     merged["likes"] = _merge_likes(ordered, author)
     others, keys = [], {main_key}
     for post, export in newest_first:
@@ -674,6 +713,8 @@ def _archive_per_post(exports, usernames, cfg, subroot, clear_first, describer):
         for prefix, media_list in _media_sets(post):
             candidates.extend(folder / name for name in
                               _localize_media(post, media_list, export.source_path.parent, folder, prefix, copy=False)[1])
+        candidates.extend(folder / name for name in
+                          _localize_comments(post, export.source_path.parent, folder, copy=False)[1])
         if any(len(str(p.absolute()).encode("utf-16-le")) // 2 >= 260 for p in candidates):
             raise ValueError("Moments output exceeds Windows MAX_PATH; shorten paths.processed")
     if clear_first and root.exists():
@@ -693,6 +734,7 @@ def _archive_per_post(exports, usernames, cfg, subroot, clear_first, describer):
             others.append(other)
         if others:
             localized["_other_versions"] = others
+        localized["comments"] = _localize_comments(post, export.source_path.parent, out.parent)[0]
         annotate_moment_vision([localized], out.parent, cfg.preprocessing.image_vision,
                                cfg.paths.archived, describer=describer,
                                label_settings=cfg.preprocessing.image_label, images_only=True)
@@ -742,6 +784,35 @@ def _localize_media(post: Post, media_list, export_dir: Path, folder: Path, pref
             item["livePhoto"] = live_item
         items.append(item)
     return items, names
+
+
+def _localize_comments(post: Post, export_dir: Path, folder: Path, *, prefix: str = "",
+                       copy: bool = True) -> tuple[list[Any], list[str]]:
+    """Copy comment images beside the Markdown as ``c<comment>_<n>.<ext>``.
+
+    With ``prefix`` (the shared folder of the daily layout) they keep their
+    CAS names, like post media there.
+    """
+    localized, names = [], []
+    for number, comment in enumerate(post.get("comments") or [], 1):
+        images = comment_images(comment)
+        if not images:
+            localized.append(comment)
+            continue
+        shown = []
+        for ordinal, image in enumerate(images, 1):
+            source = _locate_media_source(_safe(image.get("localPath")), export_dir)
+            item = {**image, "localPath": ""}
+            if source is not None:
+                name = source.name if prefix else f"c{number:02d}_{ordinal}{source.suffix}"
+                names.append(name)
+                if copy and not (prefix and (folder / name).exists()):
+                    folder.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, folder / name)
+                item["localPath"] = prefix + name
+            shown.append(item)
+        localized.append({**comment, "images": shown})
+    return localized, names
 
 
 def _is_share_link(post: Post, media: dict[str, Any]) -> bool:
@@ -826,6 +897,9 @@ def _render_post_index(post: Post, source_name: str) -> str:
         target = _safe(comment.get("refNickname"))
         mark = UNSEEN_MARK if comment.get("_unseen") else ""
         lines.append(f"- {speaker}" + (f" 回复 {target}" if target else "") + f"：{_comment_body(comment)}{mark}")
+        for ordinal, image in enumerate(comment_images(comment), 1):
+            ref = _safe(image.get("localPath"))
+            lines.append(f"  ![评论配图 {ordinal}]({ref})" if ref else f"  [评论配图 {ordinal} 缺失]")
     likes = post.get("likes") or []
     names = [(_safe(like.get("nickname")) or _safe(like.get("username")) or "未知")
              if isinstance(like, dict) else str(like) for like in likes]
@@ -871,6 +945,7 @@ def _render_single_post(post: Post) -> str:
             lines.append(f"💬 {speaker} 回复 {target}：{body}")
         else:
             lines.append(f"💬 {speaker}：{body}")
+        lines.extend(f"[评论配图：{image['localPath']}]" for image in comment_images(comment) if image.get("localPath"))
 
     location = post.get("location") or {}
     poi = _safe(location.get("poiName")) or _safe(location.get("address"))
@@ -910,6 +985,8 @@ def _with_localized_media(post: Post, export_dir: Path, media_dir: Path) -> Post
     into the archive library, the markdown still resolves its own images.
     Unresolvable paths are kept verbatim so older exports degrade gracefully.
     """
+    if any(map(comment_images, post.get("comments") or [])):
+        post = {**post, "comments": _localize_comments(post, export_dir, media_dir, prefix="media/")[0]}
     media_items = post.get("media") or []
     if not media_items:
         return post

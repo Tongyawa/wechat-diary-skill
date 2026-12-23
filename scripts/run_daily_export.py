@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -26,7 +26,7 @@ from wechat_diary_core.backends import ExporterBackend, create_backend
 from wechat_diary_core.backends.weflow.driver import DriverCommandError, DriverUnavailable
 from wechat_diary_core.backends.weflow.launcher import stop_weflow_processes
 from wechat_diary_core.backup_state import evaluate_backup_state
-from wechat_diary_core.config import Config, load_config
+from wechat_diary_core.config import Config, MomentsCommentImagesConfig, load_config
 from wechat_diary_core.media_store import MEDIA_STORE_NAME
 from wechat_diary_core.preprocessing import archive_moments_for
 from wechat_diary_core.preprocessing import collect_voice_transcription_failures
@@ -101,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the local WeFlow daily export pipeline through processed markdown.")
     parser.add_argument("--config", default=None, help="Path to the local config file.")
     parser.add_argument(
+        "--skip-comment-images",
+        action="store_true",
+        help="Do not call [moments_comment_images].script this time; comment images recovered earlier are kept.",
+    )
+    parser.add_argument(
         "--no-config-prompt",
         action="store_true",
         help="Do not prompt to create or fill missing local config values.",
@@ -120,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
             prompt=not args.no_config_prompt,
         )
         cfg = load_config(config_path)
+        if args.skip_comment_images:
+            cfg = replace(cfg, moments_comment_images=MomentsCommentImagesConfig())
         export_started = True
         result = run_daily_export(cfg)
     except WorkspaceResolutionError as exc:

@@ -8,9 +8,20 @@
     "_plan_file_patch:replace": 1,
     "backfill_group_names:atomic_replace_bytes": 1
   },
+  "scripts/backfill_moments_comment_images.py": {
+    "finish_pending:replace": 1,
+    "finish_pending:rmtree": 1,
+    "main:write": 1,
+    "write:mkdir": 2,
+    "write:open": 2,
+    "write:replace": 1,
+    "write:rmtree": 1,
+    "write:write": 2
+  },
   "scripts/export_bulk_raw.py": {
     "_driver_log:mkdir": 1,
     "_driver_log:open": 1,
+    "_run:replace": 1,
     "finish:write": 1,
     "write:write": 2
   },
@@ -67,6 +78,7 @@
     "ensure_local_config:copy2": 1,
     "ensure_local_config:mkdir": 1,
     "ensure_local_config:write_text": 1,
+    "main:replace": 1,
     "run_voice_fallback_script:copy": 1
   },
   "scripts/sensevoice_worker.py": {
@@ -147,7 +159,7 @@
     "_replace_path_with_retry:replace": 1,
     "write_moments_export:mkdir": 1,
     "write_moments_export:publish_range": 1,
-    "write_moments_export:replace": 2,
+    "write_moments_export:replace": 1,
     "write_moments_export:unlink": 2,
     "write_moments_export:write_text": 1,
     "write_session_export:mkdir": 2,
@@ -193,7 +205,17 @@
     "write_accumulate:unlink": 2,
     "write_accumulate:write_text": 1
   },
+  "wechat_diary_core/moments_comment_images.py": {
+    "fill_comment_images:mkdtemp": 1,
+    "fill_comment_images:rmtree": 1,
+    "run_recovery:mkdir": 1,
+    "run_recovery:write_text": 1
+  },
+  "wechat_diary_core/moments_comments.py": {
+    "image_names:replace": 1
+  },
   "wechat_diary_core/moments_ranges.py": {
+    "publish_daily:replace": 1,
     "publish_range:copy2": 1,
     "publish_range:mkdir": 2,
     "publish_range:replace": 1,
@@ -207,6 +229,16 @@
     "atomic_replace_bytes:unlink": 1,
     "atomic_replace_bytes:write": 1,
     "canonical_message_fragment:replace": 1
+  },
+  "wechat_diary_core/on_demand_files.py": {
+    "_publish_named_file:open": 1,
+    "_publish_named_file:unlink": 1,
+    "export_files:copyfile": 1,
+    "export_files:mkdir": 1,
+    "export_files:mkstemp": 1,
+    "export_files:replace": 3,
+    "export_files:unlink": 1,
+    "export_files:write_text": 2
   },
   "wechat_diary_core/on_demand_image_backfill.py": {
     "_restore:replace": 1,
@@ -232,6 +264,8 @@
     "_compact_text:replace": 2,
     "_export_label:replace": 2,
     "_export_rank:replace": 1,
+    "_localize_comments:copy2": 1,
+    "_localize_comments:mkdir": 1,
     "_localize_media:copy2": 2,
     "_render_post_body:replace": 3,
     "_with_localized_media:copy2": 1,
@@ -293,16 +327,6 @@
     "isolate_retained:_unlink": 1,
     "isolate_retained:mkdir": 2,
     "release_unused_media:_unlink": 1
-  },
-  "wechat_diary_core/on_demand_files.py": {
-    "_publish_named_file:open": 1,
-    "_publish_named_file:unlink": 1,
-    "export_files:copyfile": 1,
-    "export_files:mkdir": 1,
-    "export_files:mkstemp": 1,
-    "export_files:replace": 3,
-    "export_files:unlink": 1,
-    "export_files:write_text": 2
   },
   "wechat_diary_core/session_rename_alarm.py": {
     "_merge_session_directories:apply_raw_ingest_plan": 1,

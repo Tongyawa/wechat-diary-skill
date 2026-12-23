@@ -47,6 +47,18 @@ class InitWorktreeConfigTests(unittest.TestCase):
             result = init_worktree_config(worktree, main_root, force=True)
             self.assertEqual("", tomllib.loads(result.read_text(encoding="utf-8"))["image_backfill"]["script"])
 
+    def test_moments_comment_images_relative_path_anchors_to_main(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            main_root, worktree = root / "main", root / "wt"
+            main_root.mkdir()
+            worktree.mkdir()
+            config = _write_main_config(main_root)
+            with config.open("a", encoding="utf-8") as handle:
+                handle.write('\n[moments_comment_images]\nscript = "local-tools/recover.py"\n')
+            data = tomllib.loads(init_worktree_config(worktree, main_root).read_text(encoding="utf-8"))
+            self.assertEqual((main_root / "local-tools/recover.py").as_posix(), data["moments_comment_images"]["script"])
+
     def test_main_uses_current_worktree_instead_of_skill_code_root(self) -> None:
         """裸跑入口必须把 CWD 所在 worktree 交给底层函数。"""
         with tempfile.TemporaryDirectory() as tmp:

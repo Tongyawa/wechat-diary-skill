@@ -180,6 +180,7 @@ processed 默认将 `emojiName` 渲染为 `〔名字〕`（U+3014/U+3015），�
 | `emoji` | object | 否 | 单个表情元数据。 | `content` 为空时少一个 `[表情]` 兜底信号。 |
 | `emojis` | array | 否 | 多表情元数据。 | `content` 为空时少一个 `[表情]` 兜底信号。 |
 | `id` / `refCommentId` | string/integer | 否 | WeFlow 评论 id。当前下游不读取。 | 忽略。 |
+| `images` | array | 否 | 评论配图，由可选的 `[moments_comment_images].script` 补上，不来自 WeFlow。每项 `localPath` 必填，须为 `_media/images/` 引用；`width` / `height` 可选，非负整数。 | 按没有配图渲染。存在但形状不对时 validator 报错。 |
 
 `posts[].location`：
 
@@ -213,7 +214,7 @@ processed 默认将 `emojiName` 渲染为 `〔名字〕`（U+3014/U+3015），�
 |---|---|
 | `preprocessing/cleaner.py` | root: `session`, `messages`; session: `type`; message: `platformMessageId`, `replyToMessageId`, `senderUsername`, `senderDisplayName`, `isSend`, `content`, `type`, `source`, `localId`, `createTime`, `formattedTime`, `senderRemark`, `senderGroupNickname`, `senderNickname`, `quotedSenderDisplayName`, `quotedSender`, `quotedContent`, `quotedIsSelf`, `replyContext`; derived writes: `replyContext`, `is_self_related_pat`, `is_chatroom_top_message`, `transcribe_failed`, `session.messageCount` |
 | `preprocessing/context_window.py` | message: `platformMessageId`, `is_self_related_pat`, `isSend`, `senderUsername`, `replyToMessageId`, `content`, `quotedContent`, `source`, `createTime` |
-| `preprocessing/moments.py` | root: `posts`, `filters`, `exportTime`, `totalPosts`（识别导出）；filters: `usernames`; post: `id`, `createTime`, `nickname`, `username`, `contentDesc`, `type`, `media`, `likes`, `comments`, `location`, `createTimeStr`; media: `localPath`, `url`, `source`, `type`（兼容旧形状）；likes 对象: `nickname`, `username`; comment: `nickname`, `refNickname`, `content`, `emojis`, `emoji`; location: `poiName`, `address`, `cityName`; processed 临时字段: media 的 `image_vision_inline`、`_share_link_placeholder`（不写回 raw） |
+| `preprocessing/moments.py` | root: `posts`, `filters`, `exportTime`, `totalPosts`（识别导出）；filters: `usernames`; post: `id`, `createTime`, `nickname`, `username`, `contentDesc`, `type`, `media`, `likes`, `comments`, `location`, `createTimeStr`; media: `localPath`, `url`, `source`, `type`（兼容旧形状）；likes 对象: `nickname`, `username`; comment: `nickname`, `refNickname`, `content`, `emojis`, `emoji`, `images[].localPath`; location: `poiName`, `address`, `cityName`; processed 临时字段: media 的 `image_vision_inline`、`_share_link_placeholder`（不写回 raw） |
 | `preprocessing/image_ocr.py` | message: `content`, `source`; OCR engine result fields are external engine outputs, not raw schema fields |
 | `preprocessing/time_compress.py` | message: `type`, `senderUsername`, `isSend`, `createTime`, `endCreateTime`, `content`, `compressed_count`, `compressed_local_ids`, `localId`, `compressed_platform_message_ids`, `platformMessageId`, `compressed_segments`; `endCreateTime` and `compressed_*` are preprocessing 派生字段 |
 | `archiving.py` | processed root: `messages`, `session`; session: `username`, `wxid`, `displayName`, `nickname`, `remark`; message: `senderUsername`, `isSend`, `formattedTime`, `createTime` |

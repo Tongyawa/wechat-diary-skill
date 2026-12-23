@@ -33,6 +33,7 @@ description: 用 WeFlow 导出并清洗微信聊天记录，生成日记、DoneL
 | 离线补齐 canonical raw 里的群成员裸 wxid 名字 | ⑨ 群名字回填 | `references/entrypoints.md` §9 |
 | 修复暂存态全量 canonical raw 的群成员名字口径 | ⑩ 暂存态群名字重算 | `references/entrypoints.md` §10 |
 | 找回历史 canonical 中卡片或位置裸标签丢失的内容 | ⑪ appmsg 内容回填 | `references/entrypoints.md` §11 |
+| 朋友圈评论里的图没导出来，给已有的导出补上 | ⑫ 朋友圈评论配图回填（以后的拉取配好脚本就自动补，见 §8「朋友圈评论配图」） | `references/entrypoints.md` §12 |
 
 **读 processed 内容之前，先读 `references/processed-format.md`**——它是占位符（引用 / 媒体 / 表情 / 文件 / 链接…）的唯一事实源，路径 ①②③ 都要用。
 
@@ -68,6 +69,7 @@ python "$SkillRoot\scripts\export_on_demand.py" --session <wxid或显示名子�
 **⑨ 群名字回填**（纯离线；默认预览，显式 `--apply` 才只改未解析的名字派生字段）`python "$SkillRoot\scripts\backfill_group_names.py" --raw-root <canonical raw根> [--apply]`
 **⑩ 暂存态群名字重算**（严格按“清单快照 → 限速重取名册 → 离线重算 → ⑨收残余 → 复扫”执行；证据目录必须在工作区侧且与 raw 分离）`python "$SkillRoot\scripts\repair_group_names.py" prepare --raw-root <暂存raw根> --evidence-dir <工作区证据目录> [--config <配置>] [--apply]`（完整顺序见 §10）
 **⑪ appmsg 内容回填**（默认向 API 不带媒体重取并预览；只改候选 content，写入须显式备份；processed 后续隔离重建见 §11）`python "$SkillRoot\scripts\refill_appmsg_content.py" --raw-root <canonical raw根> --config <配置> [--apply --backup-dir <分离回退目录>]`；只统计规模用 `--scan-only`，完全离线。
+**⑫ 朋友圈评论配图回填**（默认预览；需要本机取图脚本，或它以前留下的报告与图片；写入须显式备份）`python "$SkillRoot\scripts\backfill_moments_comment_images.py" --raw-root <朋友圈raw根> [--config <配置> | --report <报告> --images-dir <图片目录>] [--apply --backup-dir <raw根之外的目录>]`
 
 ## 二次加工
 

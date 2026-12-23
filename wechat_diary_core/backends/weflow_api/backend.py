@@ -23,6 +23,7 @@ from .bulk_state import BulkExportState, DateInterval
 from .bulk_plan import BulkExportPlan
 from .client import WeflowApiClient, WeflowApiError, fetch_group_members_with_retry
 from .failure_state import SessionFailureState
+from ...moments_comment_images import format_summary as format_comment_images
 from .mapper import (
     ImageMediaStats,
     MomentsExportResult,
@@ -916,10 +917,20 @@ class WeflowApiBackend:
                 source,
                 usernames=usernames,
                 staging_dir=staging_dir,
+                comment_images_script=self.config.moments_comment_images.script,
+                comment_images_config=self.config.config_path,
+                earlier_roots=(self.config.paths.archived / "raw",) if _daily_compat else (),
                 **dates,
             )
+            label = result.path.stem if result.path is not None else f"accumulate-{start:%Y%m%d}-{end:%Y%m%d}"
+            summary = format_comment_images(result.comment_images)
+            if summary:
+                print(summary, file=sys.stderr if result.comment_images.degraded else sys.stdout, flush=True)
+            if result.comment_images.degraded or (_daily_compat and result.replacement_needs_review):
+                marker = f"export_moments_comment_images:{label}"
+                if marker not in self.partial_failures:
+                    self.partial_failures.append(marker)
             if result.missing_media_posts:
-                label = result.path.stem if result.path is not None else f"accumulate-{start:%Y%m%d}-{end:%Y%m%d}"
                 marker = f"export_moments_media:{label}"
                 if marker not in self.partial_failures:
                     self.partial_failures.append(marker)

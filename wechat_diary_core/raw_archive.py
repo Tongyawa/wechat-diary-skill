@@ -26,6 +26,7 @@ from .chat_identity import (
 )
 from .media_store import MEDIA_STORE_NAME, is_media_reference
 from .moments_accumulate import is_accumulate_file
+from .moments_comments import comment_images
 from .moments_ranges import range_digest, plan_range_publication
 from .preprocessing.image_ocr import _looks_like_image_ref
 from .raw_schema import RawSchemaError, validate_moments_json, validate_session_json
@@ -369,6 +370,9 @@ def _chat_cas_references(payload: dict, source: Path, root: Path) -> set[Path]:
                 live_photo = item.get('livePhoto')
                 if isinstance(live_photo, dict):
                     values.append(live_photo.get('localPath'))
+        comments = post.get('comments') if isinstance(post, dict) else None
+        for comment in comments if isinstance(comments, list) else []:
+            values.extend(image.get('localPath') for image in comment_images(comment))
     for value in values:
         if not is_media_reference(value):
             continue
@@ -527,6 +531,10 @@ def plan_raw_ingest(
                         daily_payloads[source] = payload
                         action.warnings.append('invalid_incoming_chat')
                         continue
+            if action.kind == "file" and not is_media and isinstance(payload, dict) and isinstance(payload.get("posts"), list):
+                # Daily and accumulate Moments JSON depend on their CAS files
+                # just like chats and ranges do.
+                action.cas_references = _chat_cas_references(payload, source, source_root)
             if action.kind != "chat":
                 continue
             action.wxid = str(payload["session"].get("wxid") or "").strip()
@@ -1073,7 +1081,7 @@ def finalize_dependencies(plan: RawIngestPlan) -> None:
             elif predecessor is not None and predecessor.status != "ready":
                 action.block("rename_predecessor_blocked")
                 changed = True
-            elif action.kind in {"chat", "range"} and (
+            elif (action.kind in {"chat", "range"} or action.cas_references) and (
                     (action.source_root in bad_cas_roots if plan.policy != 'daily' else
                      any(by_source.get(p) and by_source[p].status != 'ready' for p in action.cas_references))
                     or any(by_source.get(p) and by_source[p].status != 'ready' for p in action.cas_references)

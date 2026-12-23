@@ -319,6 +319,27 @@ def _validate_moments_comments(value: Any, parent_path: str, issues: list[str]) 
         for field in ("nickname", "content", "refNickname"):
             if field in comment:
                 _require_type(comment[field], f"{path}.{field}", (str,), issues)
+        if "images" in comment:
+            _validate_comment_images(comment["images"], path, issues)
+
+
+def _validate_comment_images(value: Any, parent_path: str, issues: list[str]) -> None:
+    if not isinstance(value, list):
+        issues.append(f"{parent_path}.images (array)")
+        return
+    for index, image in enumerate(value):
+        path = f"{parent_path}.images[{index}]"
+        if not isinstance(image, dict):
+            issues.append(f"{path} (object)")
+            continue
+        _require_type(image.get("localPath"), f"{path}.localPath", (str,), issues)
+        if isinstance(image.get("localPath"), str):
+            if not image["localPath"].startswith("_media/"):
+                issues.append(f"{path}.localPath 必须是 cas-v1 根级相对引用")
+            _validate_root_cas_reference(image["localPath"], f"{path}.localPath", issues, expected_class="images")
+        for field in ("width", "height"):
+            if field in image and (type(image[field]) is not int or image[field] < 0):
+                issues.append(f"{path}.{field} (non-negative integer)")
 
 
 def _validate_moments_location(value: Any, parent_path: str, issues: list[str]) -> None:

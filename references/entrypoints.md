@@ -57,6 +57,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\run_dail
 | `-Workspace` | 工作区路径。决定 config、`.runlog/`、`.export-state.json` 的落点 |
 | `-NoPause` | 结尾不等回车。**Agent 调用必须带**，否则会挂住 |
 
+配置了 `[moments_comment_images].script` 时，每日朋友圈会自动补评论配图，规则见 §8「朋友圈评论配图」。只想跳过一次，直接运行同名的 Python 入口并加 `--skip-comment-images`。
+
 前提：WeFlow 正在运行且已启用 API 服务。会归档轮转 live roots——**同一时间只在一个工作区跑**。
 
 **退出码**：`0` = 全部成功。非 `0` 有两种，看控制台措辞区分：
@@ -260,6 +262,7 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --start 2026-07-02 --end 2026-08-
 | `--moments-user` | 可重复；指定账号（wxid）的朋友圈独立模式，规则同 `--self-moments`，二者只能选一个。重复值自动去重 |
 | `--snapshot` | 朋友圈改走区间快照模式（2026-12-20 之前的默认），只能搭配 `--self-moments` 或 `--moments-user`；见下文「朋友圈区间快照模式」 |
 | `--accumulate` | 朋友圈累积模式，现已是默认，写不写都一样，保留以兼容旧命令；不能和 `--snapshot` 同给 |
+| `--skip-comment-images` | 本次不调用 `[moments_comment_images].script`；以前补上的评论配图照样保留 |
 | `--session` | 可重复；wxid 或唯一显示名子串。省略即全部会话 |
 | `--force` | 忽略已完成区间并重导；mapper 改进后刷新历史产物时使用 |
 | `--chunk-target` | 每个导出块的目标消息数，默认 `10000`；单日超标时该日仍独立成块 |
@@ -291,7 +294,7 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --snapshot --start
 
 一轮产出一份根级 `朋友圈导出_区间_<YYYYMMDD>-<YYYYMMDD>_<digest>.json`，两个日期取最终 canonical 动态的**实际最早、最晚本地日期**，不取请求边界；即使起止同一天也不会撞日常 `朋友圈导出_<YYYYMMDD>_<digest>.json`。零动态发布 `朋友圈导出_区间_空_<digest>.json`；空结果不能覆盖含动态的旧文件。正文、点赞、评论保留现役 canonical 结构；媒体先发布到 `_media` CAS，JSON 最后发布。结尾显示动态总数、按年份计数、本地时区最早/最晚时间、媒体发布引用数（含 Live Photo，复用 CAS 也计数）、未解密/缺失媒体的动态数（一条动态多份媒体缺失只计一次）。
 
-新 JSON 发布成功后，自动检查同 digest 的旧区间（包括首版请求日期命名的区间及保留文件）；还要求实际账号集合一致。**完全覆盖** = 每个旧 post 的账号与 id 在新文件中存在，且旧 post 的每个已落地媒体引用（含 Live Photo）在新文件同一 post 中有同类、可读且逐字节一致的媒体；CAS 文件名 md5 还须与内容一致。只检查 URL、不含本地路径的媒体不构成删除约束；旧本地媒体不可读、空或重复 post 身份、坏 JSON 等无法核验的情况保留旧文件并打印原因。评论、点赞、昵称和 `exportTime` 允许改变，报告对应变化计数（前三者按旧 post 计数，`exportTime` 按文件计数）。日常单日文件、其他 digest 和 CAS 对象不删除。
+新 JSON 发布成功后，自动检查同 digest 的旧区间（包括首版请求日期命名的区间及保留文件）；还要求实际账号集合一致。**完全覆盖** = 每个旧 post 的账号与 id 在新文件中存在，且旧 post 的每个已落地媒体引用（含 Live Photo）在新文件同一 post 中有同类、可读且逐字节一致的媒体，旧评论的配图还须挂在新文件的**同一条评论**上；CAS 文件名 md5 还须与内容一致。只检查 URL、不含本地路径的媒体不构成删除约束；旧本地媒体不可读、空或重复 post 身份、坏 JSON 等无法核验的情况保留旧文件并打印原因。评论、点赞、昵称和 `exportTime` 允许改变，报告对应变化计数（前三者按旧 post 计数，`exportTime` 按文件计数）。日常单日文件、其他 digest 和 CAS 对象不删除。
 
 若新旧常规文件名相同但覆盖不满足，旧文件原名原字节保留，新文件加 `_保留_<32位唯一标识>` 后缀；后续覆盖满足时仍可收敛这些保留文件。覆盖判据唯一实现在 `wechat_diary_core/moments_ranges.py`，导出与归档计划共用。导出根继续由 `publish_range` 发布；归档摄取由 `raw_archive` 执行已终检的计划，并为退休旧件增加可复读备份。发布失败不删除旧文件，旧文件移出失败不撤回新文件。
 
@@ -313,6 +316,21 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --moments-user <wxid> --out <raw�
 ```
 
 渲染端（`per_post`）合并同一条动态的所有版本，规则见 [朋友圈格式](processed-format.md#4-朋友圈自己与目标-sidecar)。日常链路的目标朋友圈仍是单日拉取，不走累积模式。
+
+**朋友圈评论配图**：WeFlow 导出不含评论里的图。配置 `[moments_comment_images].script`（空字符串关闭，相对路径锚 config 目录）后，每日朋友圈与本节两种朋友圈模式都在写 JSON 之前补图；`--skip-comment-images` 只跳过本次。公开仓不分发取图方法，脚本须守下面的协议（版本 1），用当前 Python 解释器调用：
+
+`<script> --request <请求.json> --out-dir <目录> --report-json <报告.json> [--config <config.toml>]`
+
+- 请求：`{"schema_version": 1, "posts": [{"username", "id"}]}`，列出本次有评论的全部动态。已经带图的也会再问：靠它发现还缺的图，也靠它纠正以前挂错的。
+- 报告：`{"schema_version": 1, "status": "completed", "posts": [{"username", "id", "found", "comments": [{"nickname", "refNickname", "by_author", "content", "images": [{"file"}], "download_failed", "decrypt_failed"}]}]}`。每条请求的动态都要答复，本机没有的写 `found: false`；`comments` 按原顺序列全部评论（不含点赞），没图的 `images` 为空。`refNickname` 是回复谁，不是回复就写空字符串；`by_author` 是评论者是否动态作者本人，按账号判断。`file` 相对 `--out-dir`，指到目录外的不收。失败时退出码非 0，可在报告里写 `reason`。
+- 脚本的临时文件一律放 `--out-dir` 里：超时（`120 + 30 × 动态数` 秒）会被强制结束，由调用方删整个目录。
+
+补图规则：
+
+- **认评论**：同一个人、对同一个人、说同一句话，才算同一条；作者改过名不影响。这样的评论有好几条时，两边条数相等按先后对应，条数不等就不猜，计入「分不清是哪条评论」。图片须能完整解码，存进 `_media/images/`，写成该评论的 `images[]`。
+- **旧图不丢**：先从已有导出里把同一条评论的图接过来（单日看 raw 根与归档 raw 根的同名文件，区间与累积看 `--out` 根同账号的导出），再取图。脚本失败、跳过或没配，都不会让已有的图离开它的评论，累积库也不会因此多出没图的版本。这次完整取到、又和旧图不同的，以这次为准，控制台会写明换了几条。后来才补上的图，会让那条动态多一个新版本。
+- **单日同名重跑**：旧文件里有图的评论在新文件里没了，旧文件原样保留，新文件加 `_保留_` 后缀。
+- **缺口**：动态未找到、下载失败、解密失败、文件无效、对不上评论、分不清是哪条评论，逐类计数并打印动态时间。整步失败或有缺口都只 WARN，导出照常：日常入口按「with warnings」以 `1` 结束，批量入口的退出码不变。
 
 ## 9. 离线群成员名字回填 `backfill_group_names.py`
 
@@ -418,3 +436,29 @@ Get-ChildItem -LiteralPath $BackupRoot -Recurse -File | ForEach-Object {
 **processed 采用分离重建**：本工具不写 processed 或既有 insights。processed 由 `archiving.archive()` 调用 preprocessing 后按会话日渲染，日常轮转再合并到 archived/processed；Diary、总结与 sidecar 消费它。群聊筛选、压缩、OCR 和历史渲染差异意味着无法保证整份重新渲染只改候选行。需要刷新时，仅对报告中的已改 raw 文件在新的输出根调用 `preprocess_export(..., image_mode="preserve_paths")`，配置显式关闭 `image_vision.enabled`，再调用 `archive([export], output_root=<独立目录>, clear_first=False)`；保留 paths 引用，不运行语音 fallback、日常或摄取入口。先审查隔离输出，再逐个决定怎样替换已有 processed；图片 OCR 文本可能与 preserve_paths 不同，禁止直接整树覆盖旧归档。raw 的回填不自动更新已经生成的日记。
 
 契约回归：`tests/test_refill_appmsg_content.py` 覆盖上述写前守卫、API 隔离、字节保真、备份与幂等；入口路由由 `tests/test_skill_layout.py` 覆盖。
+
+## 12. 朋友圈评论配图回填 `backfill_moments_comment_images.py`
+
+给已经写好的朋友圈 JSON 补评论配图：以前没配取图脚本时导出的，或当时没取到的。以后的拉取由 §8「朋友圈评论配图」自动补，不用跑这个。
+
+```powershell
+# 预览：调用 config 里的取图脚本，只报告能补几张，不写任何文件
+python "$SkillRoot\scripts\backfill_moments_comment_images.py" --raw-root <朋友圈raw根> --config <config.toml>
+# 写入：先备份全部要改的 JSON，再逐份替换
+python "$SkillRoot\scripts\backfill_moments_comment_images.py" --raw-root <朋友圈raw根> --config <config.toml> --apply --backup-dir <raw根之外的目录>
+# 直接用脚本以前留下的报告与图片，不再调用脚本
+python "$SkillRoot\scripts\backfill_moments_comment_images.py" --raw-root <朋友圈raw根> --report <报告.json> --images-dir <图片目录>
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--raw-root` | 必填；朋友圈 JSON 与 `_media` 所在目录，只处理根级 `朋友圈导出_*.json` |
+| `--config` / `--script` | 取图脚本从配置读，或直接指定 |
+| `--report` + `--images-dir` | 用现成的报告（§8 协议）与图片目录，不能与上一行同用 |
+| `--apply` + `--backup-dir` | 真正写入；备份目录不能在 raw 根里，已有不同内容的同名备份时拒绝写入 |
+
+认评论、核图片、入 `_media` 的规则与 §8 相同。一次取图供全部 JSON 使用，图没变的 JSON 不改写，可放心重跑。任何一份 JSON 坏了就整批不写。写入时先备份，再把新文件全部备齐，一次决定、逐份换上；中途断了，下次带 `--apply` 运行会先把剩下的换完。
+
+⚠ 这是唯一会改旧朋友圈 JSON 的工具，累积文件也改：只动 `comments[].images`，并把累积回执 `seen` 里指向被改版本的指纹一起更新，所以下次拉取不会把同一版本再存一遍。库里原本就有「没图」和「有图」两个版本的，补完会变成内容相同的两份，不影响使用。processed 不自动更新，补完重跑 `process_existing_raw.py`。
+
+退出码：`0` = 完成且没有缺口（含预览）；`1` = 有图没补上，或处理失败；`2` = 参数或配置不对。恢复：把备份目录里的 JSON 复制回 raw 根，`_media` 里多出的图不用管。

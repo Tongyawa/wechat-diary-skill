@@ -94,15 +94,19 @@ def _stable_comment(comment: Any) -> Any:
 
 
 COMMENT_NAME_FIELDS = frozenset({"nickname", "refNickname", "id", "refCommentId"})
+# Images are recovered separately from the text and may be missing from one
+# pull, so having them or not never makes it another comment.
+COMMENT_RECOVERED_FIELDS = frozenset({"images"})
 
 
 def comment_identity(comment: Mapping[str, Any]) -> str:
     """What a comment says, independent of who it names (names change).
 
     Text, stickers (by md5) and any future attachment field count; display
-    names and the always-empty WeFlow ids do not.
+    names, the always-empty WeFlow ids and recovered images do not.
     """
-    body = {key: value for key, value in _strip_links(comment).items() if key not in COMMENT_NAME_FIELDS}
+    ignored = COMMENT_NAME_FIELDS | COMMENT_RECOVERED_FIELDS
+    body = {key: value for key, value in _strip_links(comment).items() if key not in ignored}
     return json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 

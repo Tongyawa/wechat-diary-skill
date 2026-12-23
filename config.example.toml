@@ -206,6 +206,15 @@ restart_weflow = true
 # The script must support --canonical-dir, --config, --apply and --report-json.
 script = ""
 
+[moments_comment_images]
+# Optional local script that recovers images attached to moments comments
+# (WeFlow exports comment text only). Empty disables it. When set, daily and
+# bulk moments exports call it by default; --skip-comment-images skips one run.
+# Paths anchor at this config's directory. The script must support --request,
+# --out-dir, --report-json and --config (report schema v1, see
+# references/entrypoints.md). Failures only warn; the export continues.
+script = ""
+
 [file_attachments]
 # Save locally downloaded file attachments (exact MD5 + size match) with every
 # export: daily, bulk, replay and on-demand. false turns it off everywhere.

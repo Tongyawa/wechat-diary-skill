@@ -690,6 +690,26 @@ def _check_optional_dependencies(cfg: Config, find_spec: Callable[[str], Any]) -
                 details={"enabled": True, "path": str(image_script), "verified": False},
             )
         )
+    comment_script = cfg.moments_comment_images.script
+    if comment_script is not None:
+        exists = comment_script.is_file()
+        checks.append(
+            CheckResult(
+                id="dependency_moments_comment_images",
+                group="可选能力",
+                name="朋友圈评论配图",
+                status="warning" if exists else "error",
+                message=(
+                    "脚本已配置；doctor 不运行会读取微信数据库的取回工具，存在不代表已验证可用。"
+                    if exists else f"已配置，但脚本不存在：{comment_script}"
+                ),
+                action=(
+                    "朋友圈导出后看控制台「朋友圈评论配图」一行的张数。"
+                    if exists else "修改 config.toml 的 [moments_comment_images].script，或设为空字符串以关闭。"
+                ),
+                details={"enabled": True, "path": str(comment_script), "verified": False},
+            )
+        )
     return checks
 
 

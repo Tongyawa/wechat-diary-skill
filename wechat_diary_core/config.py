@@ -143,6 +143,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "end": "",
     },
     "image_backfill": {"script": ""},
+    "moments_comment_images": {"script": ""},
     "emoji_labels": {"path": ""},
 }
 
@@ -378,6 +379,13 @@ class ImageBackfillConfig:
 
 
 @dataclass(frozen=True)
+class MomentsCommentImagesConfig:
+    """Local script that recovers images attached to moments comments; None = off."""
+
+    script: Path | None = None
+
+
+@dataclass(frozen=True)
 class FileAttachmentsConfig:
     enabled: bool = True
     sources: tuple[Path, ...] = ()
@@ -416,6 +424,7 @@ class Config:
     config_path: Path | None = None
     file_attachments: FileAttachmentsConfig = field(default_factory=FileAttachmentsConfig)
     emoji_labels: EmojiLabelsConfig = field(default_factory=EmojiLabelsConfig)
+    moments_comment_images: MomentsCommentImagesConfig = field(default_factory=MomentsCommentImagesConfig)
 
 
 def load_config(config_path: str | Path | None = None) -> Config:
@@ -567,6 +576,9 @@ def _build_config(raw: dict[str, Any], base_dir: Path, *, source: dict[str, Any]
         ),
         image_backfill=ImageBackfillConfig(
             script=_optional_path(base_dir, (raw.get("image_backfill") or {}).get("script")),
+        ),
+        moments_comment_images=MomentsCommentImagesConfig(
+            script=_optional_path(base_dir, (raw.get("moments_comment_images") or {}).get("script")),
         ),
         user=UserConfig(
             self_wxids=list(raw["user"]["self_wxids"]),

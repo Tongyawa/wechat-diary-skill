@@ -189,6 +189,15 @@ python "$SkillRoot\scripts\export_bulk_raw.py" --self-moments --out <raw输出�
 
 动态来自本地 SNS 库缓存；已有动态的媒体可能通过 CDN 下载。未缓存的更早动态无法经 WeFlow HTTP API 主动补拉。可先在 PC 微信中打开对应的朋友圈并向下浏览，再用原命令重跑；是否补齐应核对按年数量和最早时间。
 
+朋友圈评论里可以带图，但 WeFlow 导出时只留评论文字。可在本机 `config.toml` 配一个取图脚本，之后每日朋友圈和批量朋友圈都会自动把图补到对应的评论上：
+
+```toml
+[moments_comment_images]
+script = ""  # 默认关闭；填写本机脚本路径，相对路径以 config 所在目录为准
+```
+
+脚本是可选本地扩展，本公开仓不分发取图与解密的方法，只约定它的输入输出。取不到图不影响导出，控制台会写明缺几张、在哪几条动态；分不清属于哪条评论的图不会硬挂。以前补上的图，后面的拉取会一直保留。临时不想补，加 `--skip-comment-images`。早先的导出用 `scripts/backfill_moments_comment_images.py` 补，默认只预览。脚本协议与完整规则见 [入口与参数详表](references/entrypoints.md)。
+
 朋友圈处理层默认按条分夹：`朋友圈_自己/<yyyy>/<yyyymmdd-HHMMSS>_<摘要>/index.md`，同夹放 `01.jpg`、`02.mp4` 等媒体；目标 sidecar 的 `moments/` 同构。正文、评论、点赞与媒体可在一个夹里查看。可设 `[preprocessing.moments].layout = "daily"` 回退旧的每日 Markdown 加 `media/`。原始 JSON 与 `_media` CAS 不变，历史处理层不自动迁移；详细格式与新旧共存的读法见 [朋友圈格式](references/processed-format.md#4-朋友圈自己与目标-sidecar)。
 
 ### 把历史导出并入长期归档

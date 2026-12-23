@@ -140,6 +140,12 @@ def init_worktree_config(worktree_root: Path, main_root: Path, *, force: bool = 
             text, "image_backfill", "script", _toml_string(_anchor(image_script, main_root))
         )
 
+    comment_script = str((data.get("moments_comment_images") or {}).get("script") or "").strip()
+    if comment_script:
+        text = _set_toml_value(
+            text, "moments_comment_images", "script", _toml_string(_anchor(comment_script, main_root))
+        )
+
     target.write_text(text, encoding="utf-8")
     return target
 
